@@ -1,9 +1,6 @@
 // Network first (so updates show up straight away), cache as the fallback
-// so the app still opens with no signal. The Flash files in vendor/ (about
-// 45 MB) never change once published, so they come from their own cache
-// first and survive app updates.
-const CACHE = 'hues-v8';
-const VENDOR = 'hues-vendor-1';
+// so the app still opens with no signal.
+const CACHE = 'hues-v9';
 const SHELL = [
   './',
   'index.html',
@@ -13,7 +10,6 @@ const SHELL = [
   'looks.js',
   'frame.js',
   'zoom.js',
-  'flash.js',
   'manifest.webmanifest',
   'icons/icon-180.png',
   'icons/icon-192.png',
@@ -27,28 +23,14 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== VENDOR).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
-  const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
-  if (url.pathname.includes('/vendor/')) {
-    e.respondWith(
-      (async () => {
-        const cache = await caches.open(VENDOR);
-        const hit = await cache.match(req, { ignoreSearch: true });
-        if (hit) return hit;
-        const res = await fetch(req);
-        if (res.ok) await cache.put(req, res.clone());
-        return res;
-      })(),
-    );
-    return;
-  }
+  if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     (async () => {
       const cache = await caches.open(CACHE);

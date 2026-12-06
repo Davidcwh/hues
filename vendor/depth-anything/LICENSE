@@ -1,9 +1,0 @@
-depth_anything_v2_small_int8.onnx is the 8-bit quantised ONNX export of
-Depth Anything V2 Small, from https://huggingface.co/onnx-community/depth-anything-v2-small
-(model_quantized.onnx), converted from https://huggingface.co/depth-anything/Depth-Anything-V2-Small.
-
-Depth Anything V2 Small is released under the Apache License, Version 2.0:
-https://www.apache.org/licenses/LICENSE-2.0
-(The Base and Large versions use a non-commercial licence and are not used here.)
-
-Paper: Yang et al., "Depth Anything V2", 2024.

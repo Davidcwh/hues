@@ -11,9 +11,6 @@ void main() {
 const COMMON = `#version 300 es
 precision highp float;
 precision highp int;
-// The flash mask stores flash light / FLASH_RANGE (flash.js RANGE): 1 is the
-// light on the people, more is nearer than them.
-const float FLASH_RANGE = 1.1;
 in vec2 vUv;
 out vec4 outColor;
 vec3 toLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -26,20 +23,12 @@ const FS_EXTRACT = COMMON + `
 uniform sampler2D uSrc;
 uniform float uLod;
 uniform float uEv;
-uniform sampler2D uMask;
-uniform float uFlashOn, uSubjEv, uBgEv;
 void main() {
   vec3 c = textureLod(uSrc, vUv, uLod).rgb;
-  // With flash, the background is darker, so it glows less.
-  float ev = uEv;
-  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, texture(uMask, vUv).r * FLASH_RANGE);
-  vec3 lin = toLin(c) * exp2(ev);
+  vec3 lin = toLin(c) * exp2(uEv);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
-  // Green: the scene's own brightness, blurred into a local average that the
-  // flash uses to tell lamps and fairy lights from plain bright walls.
-  float scene = luma(min(toLin(c) * exp2(uEv), vec3(1.0)));
-  outColor = vec4(m, pow(scene, 1.0 / 2.2), 0.0, 1.0);
+  outColor = vec4(m, m, m, 1.0);
 }`;
 
 // Separable 9-tap gaussian (5 bilinear fetches).
@@ -68,32 +57,6 @@ uniform float uContrast, uShoulder, uFade, uWhite, uSat, uGreenMute;
 uniform vec3 uShadowTint, uMidTint, uHighTint;
 uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
-uniform sampler2D uMask;
-uniform float uFlashOn, uSubjEv, uBgEv, uLift, uBgSat, uSubjSat;
-uniform vec3 uFlashWb, uBgTint;
-
-// Flash: lights what is near (uMask: how much flash light each point gets)
-// and lets the rest fall into a dim, cool room, as when a camera exposes for
-// its flash. Lamps and fairy
-// lights in the background keep their glow. Flash light adds in proportion to
-// how light a surface is, so shadows on the subject fill in and look flat,
-// and its cooler colour turns warm room light on white things back to white.
-vec3 flash(vec3 lin) {
-  if (uFlashOn < 0.5) return lin;
-  float m = texture(uMask, vUv).r * FLASH_RANGE;
-  float l = luma(lin);
-  float around = pow(texture(uHalo, vUv).g, 2.2);
-  // A lamp is brighter than what's around it; a bright wall or snow isn't.
-  float lamp = smoothstep(1.25, 3.0, l / (around + 0.03)) * smoothstep(0.15, 0.5, l);
-  // Lamps keep their brightness and glow a little more against the dark.
-  vec3 bg = lin * exp2(uBgEv * (1.0 - lamp) + 0.6 * lamp);
-  bg = mix(vec3(luma(bg)), bg, mix(uBgSat, 1.0, lamp));
-  bg *= mix(uBgTint, vec3(1.0), lamp);
-  vec3 lit = (lin * exp2(uSubjEv) + uLift * 0.25 * lin / (l + 0.25)) * uFlashWb;
-  lit = max(mix(vec3(luma(lit)), lit, uSubjSat), 0.0);
-  // Nearer than the people (m > 1) gets more light than they do.
-  return max(mix(bg, lit, m), 0.0);
-}
 
 vec3 rolloff(vec3 x, float s) {
   vec3 over = max(x - s, 0.0);
@@ -132,7 +95,7 @@ float grainN(vec2 x, uint c) {
 
 void main() {
   vec3 src = texture(uSrc, vUv).rgb;
-  vec3 lin = flash(toLin(src));
+  vec3 lin = toLin(src);
 
   // Strength 0 shows the photo with only the user's exposure and warmth.
   vec3 base = rolloff(toSrgb(max(lin * exp2(uUserEv) * uUserWb, 0.0)), 0.92);
@@ -215,25 +178,6 @@ export class Engine {
     this.halo = [this.target(), this.target()];
     this.haloW = 0;
     this.haloH = 0;
-    this.mask = gl.createTexture();
-    this.maskSrc = undefined;
-    this.setMask(null);
-  }
-
-  // mask: a canvas the photo's shape (white = person), or null for none.
-  setMask(mask) {
-    if (mask === this.maskSrc) return;
-    this.maskSrc = mask;
-    const gl = this.gl;
-    gl.bindTexture(gl.TEXTURE_2D, this.mask);
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-    if (mask) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
-    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
   program(fs) {
@@ -329,16 +273,6 @@ export class Engine {
     gl.uniform1i(e.loc.uSrc, 0);
     gl.uniform1f(e.loc.uLod, Math.max(0, Math.log2(this.srcW / hw)));
     gl.uniform1f(e.loc.uEv, p.ev + p.userEv);
-    const fl = (this.maskSrc && p.flash) || null;
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, this.mask);
-    gl.uniform1i(e.loc.uMask, 2);
-    gl.activeTexture(gl.TEXTURE0);
-    gl.uniform1f(e.loc.uFlashOn, fl ? 1 : 0);
-    if (fl) {
-      gl.uniform1f(e.loc.uSubjEv, fl.subjEv);
-      gl.uniform1f(e.loc.uBgEv, fl.bgEv);
-    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.halo[0].fb);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -368,9 +302,6 @@ export class Engine {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.halo[0].tex);
     gl.uniform1i(u.uHalo, 1);
-    gl.activeTexture(gl.TEXTURE2);
-    gl.bindTexture(gl.TEXTURE_2D, this.mask);
-    gl.uniform1i(u.uMask, 2);
     gl.activeTexture(gl.TEXTURE0);
 
     gl.uniform2f(u.uRes, w, h);
@@ -396,18 +327,6 @@ export class Engine {
     gl.uniform1f(u.uGrain, p.grain);
     gl.uniform1f(u.uGrainSize, p.grainSize);
     gl.uniform1ui(u.uSeed, p.seed >>> 0);
-    gl.uniform1f(u.uFlashOn, fl ? 1 : 0);
-    if (fl) {
-      gl.uniform1f(u.uSubjEv, fl.subjEv);
-      gl.uniform1f(u.uBgEv, fl.bgEv);
-      gl.uniform1f(u.uLift, fl.lift);
-      gl.uniform1f(u.uBgSat, fl.bgSat);
-      // Turn the lit area's whites white, more so at higher strength.
-      const n = this.maskSrc.neutral || [1, 1, 1];
-      gl.uniform3fv(u.uFlashWb, fl.wb.map((v, i) => v * n[i] ** fl.neutral));
-      gl.uniform1f(u.uSubjSat, fl.sat);
-      gl.uniform3fv(u.uBgTint, fl.bgTint);
-    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { w, h };
   }
