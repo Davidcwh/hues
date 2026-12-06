@@ -2,7 +2,7 @@
 // so the app still opens with no signal. The Flash files in vendor/ (about
 // 20 MB) never change once published, so they come from their own cache
 // first and survive app updates.
-const CACHE = 'hues-v6';
+const CACHE = 'hues-v7';
 const VENDOR = 'hues-vendor-1';
 const SHELL = [
   './',

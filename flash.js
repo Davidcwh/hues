@@ -36,9 +36,11 @@ export function prepare() {
   return loading;
 }
 
-// Returns { mask, found }: mask is a canvas (white = person) at most SIZE px
-// on its longest side, with the photo's shape. With nobody found, the mask is
-// a soft spot in the middle, as a flash lights whatever is closest.
+// Returns { mask, found }: mask is a canvas (white = lit by the flash) at most
+// SIZE px on its longest side, with the photo's shape. A flash lights what is
+// closest, so besides the people it lights the bottom of the frame (the table
+// or ground in front of them) up to where the people end, fading upward. With
+// nobody found, it lights a soft spot in the middle and the bottom.
 export async function findPeople(image) {
   await prepare();
   const sw = image.naturalWidth || image.width;
@@ -64,18 +66,32 @@ export async function findPeople(image) {
   }
 
   let count = 0;
-  for (const v of person) if (v > 0.5) count++;
-  const found = count / person.length >= FOUND_MIN;
-  let m;
-  if (found) {
-    // Snap the model's coarse outline to the photo's own edges.
-    const px = ctx.getImageData(0, 0, w, h).data;
-    const gray = new Float32Array(w * h);
-    for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114) / 255;
-    m = guided(gray, person, w, h, Math.max(2, Math.round(Math.max(w, h) / 64)), 1e-3);
-  } else {
-    m = spot(w, h);
+  let top = -1;
+  let bottom = -1;
+  for (let y = 0; y < h; y++) {
+    let row = 0;
+    for (let x = 0; x < w; x++) if (person[y * w + x] > 0.5) row++;
+    count += row;
+    if (row > w * 0.02) {
+      if (top < 0) top = y;
+      bottom = y;
+    }
   }
+  const found = count / person.length >= FOUND_MIN && top >= 0;
+  // About chest height: things on the table in front reach about this high.
+  const near = found ? Math.min(bottom, top + 0.6 * (bottom - top)) : h * 0.62;
+  const m = found ? Float32Array.from(person) : spot(w, h);
+  addForeground(m, w, h, near);
+
+  // Snap the outline to the photo's own edges.
+  const px = ctx.getImageData(0, 0, w, h).data;
+  const gray = new Float32Array(w * h);
+  for (let i = 0; i < gray.length; i++) gray[i] = (px[i * 4] * 0.299 + px[i * 4 + 1] * 0.587 + px[i * 4 + 2] * 0.114) / 255;
+  const snapped = guided(gray, m, w, h, Math.max(2, Math.round(Math.max(w, h) / 64)), 1e-3);
+  m.set(snapped);
+  // Judge the colour from lit things that aren't people, so skin isn't
+  // mistaken for a white that needs correcting.
+  const neutral = whiteBalance(px, m, found ? person : null);
 
   const out = document.createElement('canvas');
   out.width = w;
@@ -89,7 +105,52 @@ export async function findPeople(image) {
   }
   octx.putImageData(d, 0, 0);
   small.width = small.height = 0;
+  // The engine reads this with the mask: gains that turn the lit area's
+  // whitest surfaces white, as the flash's daylight-coloured light would.
+  out.neutral = neutral;
   return { mask: out, found };
+}
+
+// Linear-light RGB gains (green 1) that make the brightest lit surfaces
+// (tablecloth, plates, a wall) neutral. Skips clipped pixels and people.
+function whiteBalance(px, m, person) {
+  const lin = (v) => {
+    v /= 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  };
+  const cand = [];
+  for (let i = 0; i < m.length; i++) {
+    if (m[i] < 0.6 || (person && person[i] > 0.3)) continue;
+    const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
+    if (Math.max(r, g, b) > 250) continue;
+    cand.push([r * 0.299 + g * 0.587 + b * 0.114, i]);
+  }
+  if (cand.length < 50) return [1, 1, 1];
+  cand.sort((a, b) => b[0] - a[0]);
+  let R = 0, G = 0, B = 0;
+  const n = Math.max(20, Math.round(cand.length * 0.15));
+  for (const [, i] of cand.slice(0, n)) {
+    R += lin(px[i * 4]);
+    G += lin(px[i * 4 + 1]);
+    B += lin(px[i * 4 + 2]);
+  }
+  const clamp = (v) => Math.min(1.7, Math.max(0.6, v));
+  return [clamp(G / R), 1, clamp(G / B)];
+}
+
+// Lights the rows below y (in px), fully from a little below it and fading out
+// a little above it.
+function addForeground(m, w, h, y) {
+  const fade = h * 0.05;
+  for (let r = 0; r < h; r++) {
+    const t = Math.min(1, Math.max(0, (r - (y - fade)) / (2 * fade)));
+    const v = t * t * (3 - 2 * t);
+    if (v <= 0) continue;
+    for (let x = 0; x < w; x++) {
+      const i = r * w + x;
+      if (m[i] < v) m[i] = v;
+    }
+  }
 }
 
 function spot(w, h) {

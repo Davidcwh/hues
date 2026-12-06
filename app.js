@@ -138,12 +138,16 @@ function flashParams(e) {
   if (!e.flash || e.flash === 'none') return null;
   const a = e.flashAmt;
   const night = e.flash === 'night';
+  const mix = (x, y) => x + (y - x) * a;
   return {
-    subjEv: (night ? 0.6 : 0.5) * a,
-    bgEv: (night ? -6 : -1.5) * a,
-    lift: (night ? 1 : 0.8) * a,
-    bgSat: 1 - (night ? 0.5 : 0.15) * a,
-    wb: [1 - 0.03 * a, 1, 1 + 0.05 * a], // flash light is cooler than most room light
+    subjEv: (night ? 0.9 : 0.8) * a,
+    bgEv: (night ? -4.8 : -3) * a,
+    lift: (night ? 2.2 : 2) * a,
+    bgSat: 1 - (night ? 0.4 : 0.25) * a,
+    bgTint: night ? [mix(1, 0.8), mix(1, 0.94), mix(1, 1.15)] : [mix(1, 0.86), mix(1, 0.96), mix(1, 1.1)], // cool, dim room
+    wb: [1 - 0.02 * a, 1, 1 + 0.03 * a], // flash light is cooler than most room light
+    neutral: Math.min(1, a * 0.9), // how far the lit whites are corrected to white
+    sat: 1 + 0.05 * a,
   };
 }
 
@@ -317,14 +321,14 @@ function syncFlash() {
   els.flashAmt.value = state.flashAmt;
   els.flashAmtValue.textContent = pct(state.flashAmt);
   const p = currentPhoto();
-  let note = 'Lights up the people in the photo, like a camera flash, and lets the background fall dark.';
+  let note = 'Lights up the people and what is in front of them, like a camera flash, and dims the room while its lights keep glowing.';
   const status = p?.flashState;
   if (on) {
     if (status === 'loading') note = 'Getting Flash ready. The first time it downloads about 20 MB; after that it works offline.';
     else if (status === 'finding') note = 'Finding people…';
     else if (status === 'failed') note = "Flash couldn't load. It needs a connection the first time; try again when you're online.";
     else if (p?.mask && !p.found) note = 'No one found, so the flash lights the middle of the photo.';
-    else if (p?.mask) note = state.flash === 'night' ? 'People lit, background almost black.' : 'People lit, background darker.';
+    else if (p?.mask) note = state.flash === 'night' ? 'People lit, room dark, lights glowing.' : 'People lit, room dimmed.';
   }
   els.flashNote.textContent = note;
 }

@@ -29,11 +29,14 @@ void main() {
   vec3 c = textureLod(uSrc, vUv, uLod).rgb;
   // With flash, the background is darker, so it glows less.
   float ev = uEv;
-  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, smoothstep(0.3, 0.9, texture(uMask, vUv).r));
+  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, smoothstep(0.6, 1.0, texture(uMask, vUv).r));
   vec3 lin = toLin(c) * exp2(ev);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
-  outColor = vec4(m, m, m, 1.0);
+  // Green: the scene's own brightness, blurred into a local average that the
+  // flash uses to tell lamps and fairy lights from plain bright walls.
+  float scene = luma(min(toLin(c) * exp2(uEv), vec3(1.0)));
+  outColor = vec4(m, pow(scene, 1.0 / 2.2), 0.0, 1.0);
 }`;
 
 // Separable 9-tap gaussian (5 bilinear fetches).
@@ -63,19 +66,28 @@ uniform vec3 uShadowTint, uMidTint, uHighTint;
 uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
 uniform sampler2D uMask;
-uniform float uFlashOn, uSubjEv, uBgEv, uLift, uBgSat;
-uniform vec3 uFlashWb;
+uniform float uFlashOn, uSubjEv, uBgEv, uLift, uBgSat, uSubjSat;
+uniform vec3 uFlashWb, uBgTint;
 
-// Flash: lights the people (white in uMask) and lets the background fall
-// away, as an on-camera flash does. Flash light adds in proportion to how
-// light a surface is, so shadows on the subject fill in and look flat.
+// Flash: lights what is near (white in uMask) and lets the rest fall into a
+// dim, cool room, as when a camera exposes for its flash. Lamps and fairy
+// lights in the background keep their glow. Flash light adds in proportion to
+// how light a surface is, so shadows on the subject fill in and look flat,
+// and its cooler colour turns warm room light on white things back to white.
 vec3 flash(vec3 lin) {
   if (uFlashOn < 0.5) return lin;
-  float m = smoothstep(0.3, 0.9, texture(uMask, vUv).r);
+  float m = smoothstep(0.6, 1.0, texture(uMask, vUv).r);
   float l = luma(lin);
+  float around = pow(texture(uHalo, vUv).g, 2.2);
+  float lamp = max(
+    smoothstep(1.25, 3.0, l / (around + 0.03)) * smoothstep(0.15, 0.5, l),
+    smoothstep(0.88, 1.0, l));
+  // Lamps keep their brightness and glow a little more against the dark.
+  vec3 bg = lin * exp2(uBgEv * (1.0 - lamp) + 0.6 * lamp);
+  bg = mix(vec3(luma(bg)), bg, mix(uBgSat, 1.0, lamp));
+  bg *= mix(uBgTint, vec3(1.0), lamp);
   vec3 lit = (lin * exp2(uSubjEv) + uLift * 0.25 * lin / (l + 0.25)) * uFlashWb;
-  vec3 bg = lin * exp2(uBgEv);
-  bg = mix(vec3(luma(bg)), bg, uBgSat);
+  lit = max(mix(vec3(luma(lit)), lit, uSubjSat), 0.0);
   return mix(bg, lit, m);
 }
 
@@ -386,7 +398,11 @@ export class Engine {
       gl.uniform1f(u.uBgEv, fl.bgEv);
       gl.uniform1f(u.uLift, fl.lift);
       gl.uniform1f(u.uBgSat, fl.bgSat);
-      gl.uniform3fv(u.uFlashWb, fl.wb);
+      // Turn the lit area's whites white, more so at higher strength.
+      const n = this.maskSrc.neutral || [1, 1, 1];
+      gl.uniform3fv(u.uFlashWb, fl.wb.map((v, i) => v * n[i] ** fl.neutral));
+      gl.uniform1f(u.uSubjSat, fl.sat);
+      gl.uniform3fv(u.uBgTint, fl.bgTint);
     }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { w, h };
