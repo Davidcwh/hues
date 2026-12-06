@@ -76,7 +76,8 @@ main {
   -webkit-touch-callout: none;
 }
 #view { display: block; border-radius: 2px; }
-#empty { text-align: center; color: var(--muted); cursor: pointer; }
+#empty { text-align: center; color: var(--muted); }
+#empty .pick { min-width: 240px; padding: 20px 36px; font-size: 20px; border-radius: 999px; }
 #empty p { margin-top: 16px; }
 #hint {
   position: absolute;

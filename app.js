@@ -261,9 +261,10 @@ function syncControls() {
 }
 
 function wire() {
-  // The whole home page opens the photo picker, not just the button.
-  els.stage.addEventListener('click', () => {
-    if (els.empty.hidden) return;
+  // Only the button opens the picker: on iOS 26 the picker's menu grows out
+  // of whatever was tapped, and from the whole start screen that drew a
+  // large glass circle.
+  els.pick.addEventListener('click', () => {
     staged = [];
     els.file.click();
   });
