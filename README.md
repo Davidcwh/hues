@@ -10,6 +10,7 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 - **Several photos at once:** pick up to 20; a review screen lets you take out wrong picks or add more before they open (the Photos button brings it back any time). Switch photos from the strip. Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and both can be undone for a few seconds.
 - **Zoom:** pinch, drag and double-tap. When you stop moving, Hues redraws what you see from the full-size photo, so grain and detail show as they will be saved.
 - **Styles:** Original, Disposable, Low Light, Film Grade, Faded 80s.
+- **Flash and Night flash:** lights up the people in the photo, like an on-camera flash, and lets the background fall darker (Flash) or almost black (Night flash), with a strength slider. An on-device model finds the people; with nobody in the photo, the flash lights the middle. The model and its runtime (about 20 MB) download the first time you use Flash and then work offline.
 - **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
@@ -24,7 +25,9 @@ Plain HTML, CSS and JavaScript, no build step and no dependencies.
 - `frame.js`: frames and the date stamp, drawn on a 2D canvas.
 - `app.js`: the interface, choosing and reviewing photos, reading the photo date, zoomed rendering, saving.
 - `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare).
-- `sw.js`: keeps the app working offline.
+- `flash.js`: finds the people for Flash with Google's MediaPipe image segmenter and its multiclass selfie model, then snaps the outline to the photo's edges with a guided filter. The engine brightens and flattens the light on the people and darkens the rest.
+- `vendor/mediapipe/`: MediaPipe's web runtime (`@mediapipe/tasks-vision` 1.3.0) and the `selfie_multiclass_256x256` model, both Apache 2.0 (see `LICENSE` and `NOTICE` there). They are loaded only when Flash is used.
+- `sw.js`: keeps the app working offline. The Flash files get their own cache, kept across app updates.
 
 Grain and halation are sized relative to the photo, so the preview and the full-size export match.
 
@@ -36,3 +39,4 @@ For each stock, 8 to 12 openly licensed photos shot on that film were taken from
 
 - Saved copies lose the original date and location (the browser strips them), so they show as new photos in the Photos app.
 - iOS Safari caps a canvas at about 16.7 million pixels, so 48 MP photos are saved at about 16 MP.
+- Flash finds people well up close and in small groups; edges around hair can glow slightly, and people far away or in costume can be missed.

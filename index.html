@@ -33,7 +33,7 @@
       <canvas id="detail" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big">Choose photos</button>
-        <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
+        <p>Film looks, flash, grain and frames.<br>Your photos stay on this phone.</p>
         <p class="fine">Film presets imitate these stocks, tuned against real film scans. They aren't official or connected with Kodak, Fujifilm, Ilford or CineStill.</p>
       </div>
       <div id="hint" hidden>Hold to compare · pinch to zoom</div>
@@ -59,6 +59,7 @@
 
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="adjust" aria-selected="true">Adjust</button>
+        <button role="tab" data-tab="flash" aria-selected="false">Flash</button>
         <button role="tab" data-tab="frame" aria-selected="false">Frame</button>
       </nav>
 
@@ -71,6 +72,15 @@
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
         </div>
+      </section>
+
+      <section id="panel-flash" class="panel" hidden>
+        <div id="flashes" class="chips"></div>
+        <div class="slider-row flash-row">
+          <input id="flashAmt" type="range" min="0" max="1" step="0.01" aria-label="Flash strength">
+          <output id="flashAmtValue"></output>
+        </div>
+        <p id="flashNote" class="note flash-note"></p>
       </section>
 
       <section id="panel-frame" class="panel" hidden>

@@ -2,6 +2,7 @@ import { Engine } from './engine.js';
 import { LOOKS, GROUPS } from './looks.js';
 import { FRAMES, frameGeom, compose } from './frame.js';
 import { Viewport } from './zoom.js';
+import * as people from './flash.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -19,8 +20,15 @@ const TOOLS = [
 ];
 const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette'];
 // A photo's own edits (its date and grain pattern are kept separately).
-const EDIT_KEYS = ['look', 'strength', 'userEv', 'userTemp', 'grain', 'grainSize', 'halation', 'vignette', 'frame', 'stamp'];
+const EDIT_KEYS = ['look', 'strength', 'userEv', 'userTemp', 'grain', 'grainSize', 'halation', 'vignette', 'flash', 'flashAmt', 'frame', 'stamp'];
 const ORIGINAL = LOOKS.find((l) => l.id === 'none');
+const FLASHES = [
+  { id: 'none', name: 'Off' },
+  { id: 'flash', name: 'Flash' },
+  { id: 'night', name: 'Night flash' },
+];
+const FLASH_AMT = 0.8; // starting flash strength
+const NO_EFFECTS = { flash: 'none', flashAmt: FLASH_AMT, frame: 'none', stamp: false };
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -28,6 +36,7 @@ const els = {
   orig: $('orig'), sharpening: $('sharpening'), stageBusy: $('stageBusy'),
   controls: $('controls'), looks: $('looks'), groups: $('groups'), about: $('about'), tools: $('tools'),
   slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
+  flashes: $('flashes'), flashAmt: $('flashAmt'), flashAmtValue: $('flashAmtValue'), flashNote: $('flashNote'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
   open: $('open'), openCount: $('openCount'), save: $('save'), pick: $('pick'), photoStrip: $('photoStrip'),
   photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
@@ -52,6 +61,8 @@ const state = {
   halation: 0,
   vignette: 0,
   seed: 1,
+  flash: 'none',
+  flashAmt: FLASH_AMT,
   frame: 'none',
   stamp: false,
   date: '',
@@ -66,7 +77,9 @@ let preview = null; // canvas, at most PREVIEW_MAX on its longest side
 let output = null; // { files, thumbs, url } of the last save
 let pending = false;
 
-let photos = []; // { id, file, thumb, date, seed, edits, failed }
+// mask/found: where the people are, for Flash (found false: nobody, so a centre spot).
+// flashState: 'loading', 'finding' or 'failed' while that mask is on its way.
+let photos = []; // { id, file, thumb, date, seed, edits, failed, mask, found, maskJob, flashState }
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
 let nextId = 1;
@@ -95,6 +108,7 @@ const viewport = new Viewport(els.stage, {
 buildLooks();
 buildTools();
 buildFrames();
+buildFlashes();
 wire();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -112,9 +126,24 @@ function editParams(e, seed, overrides = {}) {
     grain: e.grain,
     grainSize: e.grainSize,
     halation: e.halation,
-    vignette: e.vignette,
+    vignette: Math.min(1, e.vignette + (e.flash === 'none' ? 0 : 0.2 * e.flashAmt)),
+    flash: flashParams(e),
     seed,
     ...overrides,
+  };
+}
+
+// Engine numbers for Flash and Night flash, scaled by the flash strength.
+function flashParams(e) {
+  if (!e.flash || e.flash === 'none') return null;
+  const a = e.flashAmt;
+  const night = e.flash === 'night';
+  return {
+    subjEv: (night ? 0.6 : 0.5) * a,
+    bgEv: (night ? -6 : -1.5) * a,
+    lift: (night ? 1 : 0.8) * a,
+    bgSat: 1 - (night ? 0.5 : 0.15) * a,
+    wb: [1 - 0.03 * a, 1, 1 + 0.05 * a], // flash light is cooler than most room light
   };
 }
 
@@ -124,13 +153,13 @@ function editsOf(src) {
 
 // No film look, frame or stamp: the photo as it came.
 function originalEdits() {
-  return { look: ORIGINAL, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
+  return { look: ORIGINAL, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), ...NO_EFFECTS };
 }
 
 // The starting edits before any photo is open: the first film look.
 function defaultEdits() {
   const look = LOOKS[0];
-  return { look, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])), frame: 'none', stamp: false };
+  return { look, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])), ...NO_EFFECTS };
 }
 
 // Writes the on-screen edits back to the current photo.
@@ -221,6 +250,21 @@ function buildFrames() {
   }
 }
 
+function buildFlashes() {
+  for (const f of FLASHES) {
+    const b = document.createElement('button');
+    b.textContent = f.name;
+    b.dataset.id = f.id;
+    b.addEventListener('click', () => {
+      state.flash = f.id;
+      syncControls();
+      requestRender();
+      prepareFlash();
+    });
+    els.flashes.append(b);
+  }
+}
+
 // Starting value of a setting: the look's own for grain, size, halation and
 // vignette; full strength; no exposure or warmth change.
 function defaultFor(key) {
@@ -261,6 +305,28 @@ function syncControls() {
   els.stampOn.checked = state.stamp;
   els.stampDate.value = state.date;
   els.stampDate.disabled = !state.stamp;
+  syncFlash();
+}
+
+function syncFlash() {
+  for (const b of els.flashes.children) {
+    b.setAttribute('aria-pressed', String(b.dataset.id === state.flash));
+  }
+  const on = state.flash !== 'none';
+  els.flashAmt.parentElement.hidden = !on;
+  els.flashAmt.value = state.flashAmt;
+  els.flashAmtValue.textContent = pct(state.flashAmt);
+  const p = currentPhoto();
+  let note = 'Lights up the people in the photo, like a camera flash, and lets the background fall dark.';
+  const status = p?.flashState;
+  if (on) {
+    if (status === 'loading') note = 'Getting Flash ready. The first time it downloads about 20 MB; after that it works offline.';
+    else if (status === 'finding') note = 'Finding people…';
+    else if (status === 'failed') note = "Flash couldn't load. It needs a connection the first time; try again when you're online.";
+    else if (p?.mask && !p.found) note = 'No one found, so the flash lights the middle of the photo.';
+    else if (p?.mask) note = state.flash === 'night' ? 'People lit, background almost black.' : 'People lit, background darker.';
+  }
+  els.flashNote.textContent = note;
 }
 
 function wire() {
@@ -306,10 +372,15 @@ function wire() {
       for (const t of document.querySelectorAll('.tabs button')) {
         t.setAttribute('aria-selected', String(t === tab));
       }
-      $('panel-adjust').hidden = tab.dataset.tab !== 'adjust';
-      $('panel-frame').hidden = tab.dataset.tab !== 'frame';
+      for (const id of ['adjust', 'flash', 'frame']) $(`panel-${id}`).hidden = tab.dataset.tab !== id;
     });
   }
+
+  els.flashAmt.addEventListener('input', () => {
+    state.flashAmt = Number(els.flashAmt.value);
+    els.flashAmtValue.textContent = pct(state.flashAmt);
+    requestRender();
+  });
 
   els.stampOn.addEventListener('change', () => {
     state.stamp = els.stampOn.checked;
@@ -367,6 +438,7 @@ function setEditsOf(p, e) {
     useEdits(p.edits);
     syncControls();
     requestRender();
+    prepareFlash();
   }
 }
 
@@ -666,6 +738,7 @@ async function loadPhoto(id) {
     syncControls();
     renderThumbs();
     requestRender();
+    prepareFlash();
     els.looks.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   } catch (e) {
     if (token === loadToken) showError(`Couldn't open that photo. ${e.message || ''}`);
@@ -703,6 +776,7 @@ function renderPreview() {
 
   let src = preview;
   if (!state.compare || viewport.zoomed) {
+    engine.setMask(flashMask(currentPhoto(), state));
     const got = engine.render(params(), iw, ih);
     iw = got.w;
     ih = got.h;
@@ -738,6 +812,7 @@ function renderThumbs() {
   const s = size / Math.min(preview.width, preview.height);
   const tw = Math.max(size, Math.round(preview.width * s));
   const th = Math.max(size, Math.round(preview.height * s));
+  engine.setMask(flashMask(currentPhoto(), state));
   for (const b of els.looks.children) {
     const look = LOOKS.find((l) => l.id === b.dataset.id);
     engine.render(
@@ -764,7 +839,8 @@ function setCompare(on) {
 // zooming is reused only while this stays the same.
 function renderKey() {
   return JSON.stringify([currentId, state.look.id, state.strength, state.userEv, state.userTemp, state.grain,
-    state.grainSize, state.halation, state.vignette, state.seed, state.frame, state.stamp, state.date]);
+    state.grainSize, state.halation, state.vignette, state.seed, state.frame, state.stamp, state.date,
+    state.flash, state.flashAmt, !!currentPhoto()?.mask]);
 }
 
 // The scale (of the full photo) a save would use, so zooming never shows
@@ -869,7 +945,7 @@ async function buildSharp() {
   await nextFrame();
   try {
     if (token !== loadToken || key !== renderKey() || !viewport.zoomed) return;
-    const d = develop(img, { date: state.date, seed: state.seed }, need);
+    const d = develop(img, { date: state.date, seed: state.seed, mask: currentPhoto()?.mask }, need);
     dropSharp();
     sharp = { key, ...d };
   } catch {
@@ -887,12 +963,77 @@ function dropSharp() {
   sharp = null;
 }
 
+// ---------- flash ----------
+
+// The people mask to use for these edits, or null for no flash.
+function flashMask(p, e) {
+  return p && e.flash !== 'none' ? p.mask || null : null;
+}
+
+// Finds the people in photo p (from image, any size) once, and keeps the mask
+// with the photo. Calls for the same photo share one search.
+function maskFor(p, image) {
+  if (p.mask) return Promise.resolve(p.mask);
+  if (!p.maskJob) {
+    // Copy it small now: the preview canvas may be replaced while the model loads.
+    const sw = image.naturalWidth || image.width;
+    const sh = image.naturalHeight || image.height;
+    const k = Math.min(1, 512 / Math.max(sw, sh));
+    const copy = canvas(Math.max(1, Math.round(sw * k)), Math.max(1, Math.round(sh * k)));
+    const ctx = copy.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(image, 0, 0, copy.width, copy.height);
+    p.maskJob = people
+      .findPeople(copy)
+      .then(({ mask, found }) => {
+        p.mask = mask;
+        p.found = found;
+        return mask;
+      })
+      .finally(() => {
+        p.maskJob = null;
+        copy.width = copy.height = 0;
+      });
+  }
+  return p.maskJob;
+}
+
+// Gets the current photo's mask ready when its flash is on, showing progress
+// in the Flash panel.
+async function prepareFlash() {
+  const p = currentPhoto();
+  if (!p || !preview || state.flash === 'none' || p.mask || p.maskJob) return;
+  const set = (s) => {
+    p.flashState = s;
+    if (p.id === currentId) syncFlash();
+  };
+  const source = preview;
+  set(people.isReady() ? 'finding' : 'loading');
+  try {
+    if (!people.isReady()) {
+      await people.prepare();
+      set('finding');
+      await nextFrame();
+    }
+    // Switched to another photo while the model loaded: that one has its own search.
+    if (p.id !== currentId || preview !== source) return set('');
+    await maskFor(p, preview);
+    set('');
+  } catch {
+    set('failed');
+  }
+  if (p.id === currentId) {
+    renderThumbs();
+    requestRender();
+  }
+}
+
 // ---------- saving ----------
 
 // Develops image with the current settings at scale (of its full size), capped
 // at what iOS can hold. Leaves the engine on this photo: callers put the
 // preview back.
-function develop(image, { date, seed, edits = editsOf(state) }, scale = 1) {
+function develop(image, { date, seed, edits = editsOf(state), mask = null }, scale = 1) {
   const w = image.naturalWidth;
   const h = image.naturalHeight;
   const s = Math.min(scale, exportScale(w, h, edits.frame));
@@ -904,6 +1045,7 @@ function develop(image, { date, seed, edits = editsOf(state) }, scale = 1) {
   tctx.imageSmoothingQuality = 'high';
   tctx.drawImage(image, 0, 0, iw, ih);
   engine.setSource(tmp);
+  engine.setMask(edits.flash === 'none' ? null : mask);
   tmp.width = tmp.height = 0;
   tmp = null;
 
@@ -931,7 +1073,9 @@ async function exportImage() {
   setBusy('Developing at full size…');
   await nextFrame();
   try {
-    const { out } = develop(img, { date: state.date, seed: state.seed });
+    const p = currentPhoto();
+    if (state.flash !== 'none' && p) await maskFor(p, preview);
+    const { out } = develop(img, { date: state.date, seed: state.seed, mask: p?.mask });
     const blob = await toJpeg(out);
     out.width = out.height = 0;
     setOutput([new File([blob], fileName(state.date), { type: 'image/jpeg' })], null);
@@ -958,7 +1102,8 @@ async function exportAll() {
       const im = isCurrent ? img : await decode(p.file);
       try {
         if (!p.date) p.date = await photoDate(p.file);
-        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits });
+        if (p.edits.flash !== 'none') await maskFor(p, isCurrent ? preview : im);
+        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits, mask: p.mask });
         const blob = await toJpeg(out);
         const t = canvas(240, Math.max(1, Math.round((240 * out.height) / out.width)));
         t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);

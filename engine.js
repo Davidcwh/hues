@@ -23,9 +23,14 @@ const FS_EXTRACT = COMMON + `
 uniform sampler2D uSrc;
 uniform float uLod;
 uniform float uEv;
+uniform sampler2D uMask;
+uniform float uFlashOn, uSubjEv, uBgEv;
 void main() {
   vec3 c = textureLod(uSrc, vUv, uLod).rgb;
-  vec3 lin = toLin(c) * exp2(uEv);
+  // With flash, the background is darker, so it glows less.
+  float ev = uEv;
+  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, smoothstep(0.3, 0.9, texture(uMask, vUv).r));
+  vec3 lin = toLin(c) * exp2(ev);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
   outColor = vec4(m, m, m, 1.0);
@@ -57,6 +62,22 @@ uniform float uContrast, uShoulder, uFade, uWhite, uSat, uGreenMute;
 uniform vec3 uShadowTint, uMidTint, uHighTint;
 uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
+uniform sampler2D uMask;
+uniform float uFlashOn, uSubjEv, uBgEv, uLift, uBgSat;
+uniform vec3 uFlashWb;
+
+// Flash: lights the people (white in uMask) and lets the background fall
+// away, as an on-camera flash does. Flash light adds in proportion to how
+// light a surface is, so shadows on the subject fill in and look flat.
+vec3 flash(vec3 lin) {
+  if (uFlashOn < 0.5) return lin;
+  float m = smoothstep(0.3, 0.9, texture(uMask, vUv).r);
+  float l = luma(lin);
+  vec3 lit = (lin * exp2(uSubjEv) + uLift * 0.25 * lin / (l + 0.25)) * uFlashWb;
+  vec3 bg = lin * exp2(uBgEv);
+  bg = mix(vec3(luma(bg)), bg, uBgSat);
+  return mix(bg, lit, m);
+}
 
 vec3 rolloff(vec3 x, float s) {
   vec3 over = max(x - s, 0.0);
@@ -95,7 +116,7 @@ float grainN(vec2 x, uint c) {
 
 void main() {
   vec3 src = texture(uSrc, vUv).rgb;
-  vec3 lin = toLin(src);
+  vec3 lin = flash(toLin(src));
 
   // Strength 0 shows the photo with only the user's exposure and warmth.
   vec3 base = rolloff(toSrgb(max(lin * exp2(uUserEv) * uUserWb, 0.0)), 0.92);
@@ -178,6 +199,25 @@ export class Engine {
     this.halo = [this.target(), this.target()];
     this.haloW = 0;
     this.haloH = 0;
+    this.mask = gl.createTexture();
+    this.maskSrc = undefined;
+    this.setMask(null);
+  }
+
+  // mask: a canvas the photo's shape (white = person), or null for none.
+  setMask(mask) {
+    if (mask === this.maskSrc) return;
+    this.maskSrc = mask;
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D, this.mask);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    if (mask) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, mask);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
   program(fs) {
@@ -273,6 +313,16 @@ export class Engine {
     gl.uniform1i(e.loc.uSrc, 0);
     gl.uniform1f(e.loc.uLod, Math.max(0, Math.log2(this.srcW / hw)));
     gl.uniform1f(e.loc.uEv, p.ev + p.userEv);
+    const fl = (this.maskSrc && p.flash) || null;
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.mask);
+    gl.uniform1i(e.loc.uMask, 2);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(e.loc.uFlashOn, fl ? 1 : 0);
+    if (fl) {
+      gl.uniform1f(e.loc.uSubjEv, fl.subjEv);
+      gl.uniform1f(e.loc.uBgEv, fl.bgEv);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.halo[0].fb);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -302,6 +352,9 @@ export class Engine {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.halo[0].tex);
     gl.uniform1i(u.uHalo, 1);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.mask);
+    gl.uniform1i(u.uMask, 2);
     gl.activeTexture(gl.TEXTURE0);
 
     gl.uniform2f(u.uRes, w, h);
@@ -327,6 +380,14 @@ export class Engine {
     gl.uniform1f(u.uGrain, p.grain);
     gl.uniform1f(u.uGrainSize, p.grainSize);
     gl.uniform1ui(u.uSeed, p.seed >>> 0);
+    gl.uniform1f(u.uFlashOn, fl ? 1 : 0);
+    if (fl) {
+      gl.uniform1f(u.uSubjEv, fl.subjEv);
+      gl.uniform1f(u.uBgEv, fl.bgEv);
+      gl.uniform1f(u.uLift, fl.lift);
+      gl.uniform1f(u.uBgSat, fl.bgSat);
+      gl.uniform3fv(u.uFlashWb, fl.wb);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { w, h };
   }
