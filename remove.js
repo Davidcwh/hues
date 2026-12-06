@@ -35,15 +35,20 @@ async function load(onStep) {
 
   const res = await fetch(MODEL_URL);
   if (!res.ok) throw new Error(`The Remove model didn't download (${res.status}).`);
-  const total = Number(res.headers.get('content-length')) || MODEL_BYTES;
-  const buf = new Uint8Array(total);
+  // Not content-length: GitHub Pages gzips the file, so that's the smaller, compressed size.
+  const total = MODEL_BYTES;
+  let buf = new Uint8Array(total);
   const reader = res.body.getReader();
   let got = 0;
   let shown = 0;
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
-    if (got + value.length > buf.length) throw new Error('The Remove model is bigger than expected.');
+    if (got + value.length > buf.length) {
+      const bigger = new Uint8Array(Math.ceil(Math.max(got + value.length, buf.length * 1.25)));
+      bigger.set(buf.subarray(0, got));
+      buf = bigger;
+    }
     buf.set(value, got);
     got += value.length;
     // Coming from the service worker's cache it's instant; only a real download shows progress.
