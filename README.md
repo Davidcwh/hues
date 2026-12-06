@@ -6,10 +6,10 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 
 ## What it does
 
-- **Film presets:** Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock and are tuned against real scans (see below); they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
-- **Several photos at once:** pick up to 20; a review screen lets you take out wrong picks or add more before they open (the Photos button brings it back any time). Switch photos from the strip. Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and both can be undone for a few seconds.
+- **Film presets:** Original (photos open unedited, so you see the photo as it came first), then Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock and are tuned against real scans (see below); they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
+- **Several photos at once:** pick up to 20; a review screen lets you take out wrong picks or add more before they open (the Photos button brings it back any time). Switch photos from the strip. Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and **×** closes all the photos and goes back to the start; each can be undone for a few seconds. On the start screen, a tap anywhere opens the photo picker.
 - **Zoom:** pinch, drag and double-tap. When you stop moving, Hues redraws what you see from the full-size photo, so grain and detail show as they will be saved.
-- **Styles:** Original, Disposable, Low Light, Film Grade, Faded 80s.
+- **Styles:** Disposable, Low Light, Film Grade, Faded 80s.
 - **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.

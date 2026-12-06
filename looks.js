@@ -43,6 +43,15 @@ const PORTRA_MIX = [1.03, -0.03, 0, -0.02, 1.03, -0.01, 0, -0.03, 1.03];
 
 const FILM = [
   {
+    id: 'none',
+    name: 'Original',
+    about: 'Only your own adjustments',
+    grain: 0,
+    halation: 0,
+    vignette: 0,
+    shoulder: 0.92,
+  },
+  {
     id: 'portra400',
     name: 'Portra 400',
     about: 'Warm skin, gentle highlights',
@@ -284,15 +293,6 @@ const FILM = [
 ].map((l) => ({ ...l, group: 'film' }));
 
 const STYLES = [
-  {
-    id: 'none',
-    name: 'Original',
-    about: 'Only your own adjustments',
-    grain: 0,
-    halation: 0,
-    vignette: 0,
-    shoulder: 0.92,
-  },
   {
     id: 'disposable',
     name: 'Disposable',

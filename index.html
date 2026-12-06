@@ -17,7 +17,12 @@
 </head>
 <body>
   <header class="top">
-    <h1>Hues</h1>
+    <div class="title">
+      <button id="close" class="ghost icon-btn" type="button" hidden aria-label="Close photos">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+      <h1>Hues</h1>
+    </div>
     <div class="actions">
       <button id="open" class="ghost photos-btn" hidden aria-label="Photos: change or add">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
@@ -33,7 +38,7 @@
       <canvas id="detail" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big">Choose photos</button>
-        <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
+        <p>Tap anywhere to choose photos.<br>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
         <p class="fine">Film presets imitate these stocks, tuned against real film scans. They aren't official or connected with Kodak, Fujifilm, Ilford or CineStill.</p>
       </div>
       <div id="hint" hidden>Hold to compare · pinch to zoom</div>

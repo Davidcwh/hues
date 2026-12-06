@@ -24,7 +24,7 @@ const ORIGINAL = LOOKS.find((l) => l.id === 'none');
 
 const $ = (id) => document.getElementById(id);
 const els = {
-  view: $('view'), detail: $('detail'), stage: $('stage'), empty: $('empty'), hint: $('hint'),
+  view: $('view'), close: $('close'), detail: $('detail'), stage: $('stage'), empty: $('empty'), hint: $('hint'),
   orig: $('orig'), sharpening: $('sharpening'), stageBusy: $('stageBusy'),
   controls: $('controls'), looks: $('looks'), groups: $('groups'), about: $('about'), tools: $('tools'),
   slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
@@ -127,11 +127,8 @@ function originalEdits() {
   return { look: ORIGINAL, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
 }
 
-// The starting edits before any photo is open: the first film look.
-function defaultEdits() {
-  const look = LOOKS[0];
-  return { look, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])), frame: 'none', stamp: false };
-}
+// The starting edits before any photo is open: the photo as it came.
+const defaultEdits = originalEdits;
 
 // Writes the on-screen edits back to the current photo.
 function saveEdits() {
@@ -264,10 +261,13 @@ function syncControls() {
 }
 
 function wire() {
-  els.pick.addEventListener('click', () => {
+  // The whole home page opens the photo picker, not just the button.
+  els.stage.addEventListener('click', () => {
+    if (els.empty.hidden) return;
     staged = [];
     els.file.click();
   });
+  els.close.addEventListener('click', closePhotos);
   els.open.addEventListener('click', () => {
     staged = photos.slice();
     openReview();
@@ -358,7 +358,7 @@ function wire() {
 
 // ---------- per-photo edits ----------
 
-let undoSnap = null; // Map of photo id -> edits before the last reset or apply-to-all
+let undoFn = null; // puts back what the last reset, apply-to-all or close changed
 let toastTimer = 0;
 
 function setEditsOf(p, e) {
@@ -374,7 +374,7 @@ function resetPhoto() {
   const p = currentPhoto();
   if (!p) return;
   saveEdits();
-  undoSnap = new Map([[p.id, { ...p.edits }]]);
+  undoFn = restoreEdits([p]);
   setEditsOf(p, originalEdits());
   showToast('Photo reset to the original');
 }
@@ -383,20 +383,45 @@ function applyToAll() {
   const p = currentPhoto();
   if (!p || photos.length < 2) return;
   saveEdits();
-  undoSnap = new Map(photos.map((x) => [x.id, { ...x.edits }]));
+  undoFn = restoreEdits(photos);
   for (const x of photos) if (x !== p) x.edits = { ...p.edits };
   showToast(`These edits are now on all ${photos.length} photos`);
 }
 
-function undo() {
-  if (!undoSnap) return;
+// Remembers the edits of these photos, to put them back on Undo.
+function restoreEdits(list) {
+  const snap = new Map(list.map((x) => [x.id, { ...x.edits }]));
+  return () => {
+    for (const [id, e] of snap) {
+      const p = photos.find((x) => x.id === id);
+      if (p) setEditsOf(p, e);
+    }
+  };
+}
+
+// Closes every photo and goes back to the home page; Undo reopens them
+// with their edits.
+function closePhotos() {
+  if (!photos.length) return;
   saveEdits();
-  for (const [id, e] of undoSnap) {
-    const p = photos.find((x) => x.id === id);
-    if (p) setEditsOf(p, e);
-  }
-  undoSnap = null;
+  const list = photos;
+  const id = currentId;
+  clearPhotos();
+  undoFn = () => {
+    photos = list;
+    syncStrip();
+    loadPhoto(id);
+  };
+  showToast(list.length === 1 ? 'Photo closed' : `${list.length} photos closed`);
+}
+
+function undo() {
+  if (!undoFn) return;
+  saveEdits();
+  const f = undoFn;
+  undoFn = null;
   els.toast.hidden = true;
+  f();
 }
 
 function showToast(text) {
@@ -405,7 +430,7 @@ function showToast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     els.toast.hidden = true;
-    undoSnap = null;
+    undoFn = null;
   }, 6000);
 }
 
@@ -511,7 +536,7 @@ function clearPhotos() {
   dropSharp();
   viewport.reset();
   syncZoom();
-  for (const el of [els.view, els.controls, els.open, els.save, els.hint, els.stageBusy, els.toast]) el.hidden = true;
+  for (const el of [els.view, els.controls, els.close, els.open, els.save, els.hint, els.stageBusy, els.toast]) el.hidden = true;
   els.empty.hidden = false;
   syncStrip();
 }
@@ -655,6 +680,7 @@ async function loadPhoto(id) {
     els.empty.hidden = true;
     els.view.hidden = false;
     els.controls.hidden = false;
+    els.close.hidden = false;
     els.open.hidden = false;
     els.save.hidden = false;
     syncStrip();

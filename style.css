@@ -52,6 +52,8 @@ button:active { opacity: 0.75; }
 }
 .top h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }
 .top .actions { display: flex; gap: 8px; }
+.top .title { display: flex; align-items: center; gap: 10px; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border-radius: 999px; }
 
 main {
   flex: 1;
@@ -74,7 +76,7 @@ main {
   -webkit-touch-callout: none;
 }
 #view { display: block; border-radius: 2px; }
-#empty { text-align: center; color: var(--muted); }
+#empty { text-align: center; color: var(--muted); cursor: pointer; }
 #empty p { margin-top: 16px; }
 #hint {
   position: absolute;
