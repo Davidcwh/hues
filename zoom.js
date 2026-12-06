@@ -1,6 +1,8 @@
 // Touch gestures on the photo: pinch to zoom, drag to move around while
 // zoomed, double-tap to zoom in or back out, and hold (at normal size) to see
 // the original. It only tracks where the photo sits; app.js draws it.
+// While painting is on (the Remove tool), one finger paints instead and two
+// fingers still pinch and move the photo.
 
 const DOUBLE_TAP_MS = 300;
 const TAP_SLOP = 10; // px a finger may move and still count as a tap
@@ -9,13 +11,16 @@ const HOLD_DELAY_MS = 150; // so a pinch or double-tap doesn't flash the origina
 export class Viewport {
   // base(): the photo's box inside the stage at normal size, {x, y, w, h} in CSS px.
   // maxZoom(): the largest useful zoom for the current photo.
-  constructor(stage, { base, maxZoom, onChange, onHold, onSettle }) {
+  // paint: { active(), start(p), move(p), end(), cancel() }, p in stage CSS px.
+  constructor(stage, { base, maxZoom, onChange, onHold, onSettle, paint }) {
     this.stage = stage;
     this.base = base;
     this.maxZoom = maxZoom;
     this.onChange = onChange;
     this.onHold = onHold;
     this.onSettle = onSettle;
+    this.paint = paint;
+    this.painting = false;
     this.z = 1;
     this.ox = 0;
     this.oy = 0;
@@ -103,11 +108,20 @@ export class Viewport {
     }
     const p = this.local(e);
     this.pts.set(e.pointerId, p);
-    if (this.pts.size === 1) {
+    if (this.pts.size === 1 && this.paint?.active()) {
+      this.painting = true;
+      this.down = null;
+      this.paint.start(p);
+    } else if (this.pts.size === 1) {
       this.down = { ...p, t: e.timeStamp, moved: false };
       if (this.zoomed) this.pan = { ...p };
       else this.holdTimer = setTimeout(() => this.setHold(true), HOLD_DELAY_MS);
     } else if (this.pts.size === 2) {
+      // A second finger turns a stroke into a pinch.
+      if (this.painting) {
+        this.painting = false;
+        this.paint.cancel();
+      }
       clearTimeout(this.holdTimer);
       this.setHold(false);
       this.down = null;
@@ -122,7 +136,9 @@ export class Viewport {
     const p = this.local(e);
     this.pts.set(e.pointerId, p);
     if (this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > TAP_SLOP) this.down.moved = true;
-    if (this.pinch && this.pts.size >= 2) {
+    if (this.painting) {
+      this.paint.move(p);
+    } else if (this.pinch && this.pts.size >= 2) {
       const [a, b] = [...this.pts.values()];
       const m = mid(a, b);
       // Move with the fingers, then zoom about their midpoint.
@@ -144,6 +160,12 @@ export class Viewport {
     if (!this.pts.has(e.pointerId)) return;
     const p = this.local(e);
     this.pts.delete(e.pointerId);
+    if (this.painting) {
+      this.painting = false;
+      if (e.type === 'pointerup') this.paint.end();
+      else this.paint.cancel();
+      return;
+    }
     if (this.pts.size === 1) {
       // One finger left after a pinch: carry on as a drag.
       this.pinch = null;

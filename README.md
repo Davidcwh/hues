@@ -12,6 +12,7 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 - **Styles:** Disposable, Low Light, Film Grade, Faded 80s.
 - **Three tabs, like Lightroom:** **Looks** (Film, Styles and your Presets, plus the look's strength), **Edit** and **Frame**.
 - **Edit:** stacked sliders in four groups. Light: exposure, contrast, highlights, shadows, whites, blacks. Color: temperature, tint, vibrance, saturation. Effects: clarity, fade, vignette, grain, grain size, halation (the red glow round highlights). Detail: sharpen. Double-tap a slider's name to reset it; Reset edits puts them all back (the look stays).
+- **Remove:** in Edit → Remove, paint over something (a person, a sign, a stray object) and it's filled in from its surroundings by an AI model, on the phone, offline after the first use. The first stroke downloads the model (37 MB) and takes about 10 s to get ready; each removal then takes about 8 s on an iPhone. Undo last and Clear all take removals back; Reset photo clears them too.
 - **Presets:** save the current look and edits as your own preset (frame and date stamp aren't included). They're kept on this phone; hold one to rename it, update it with the current edits, or delete it.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
@@ -19,14 +20,16 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 
 ## How it works
 
-Plain HTML, CSS and JavaScript, no build step and no dependencies.
+Plain HTML, CSS and JavaScript, no build step. The only third-party code is ONNX Runtime Web, which runs Remove's model.
 
 - `engine.js`: the WebGL2 pipeline. One pass finds highlights (for halation) and brightness, two blur passes spread them, and a final pass grades colour with the look (exposure, white balance, tone curve, split toning, saturation, fade), applies your edits on top (highlights and shadows judged by the blurred local brightness, clarity from the difference to it, sharpening from neighbouring pixels), then adds vignette and grain.
 - `looks.js`: the film presets and styles, as plain numbers.
 - `frame.js`: frames and the date stamp, drawn on a 2D canvas.
 - `app.js`: the interface, choosing and reviewing photos, presets (in the browser's local storage), reading the photo date, zoomed rendering, saving.
-- `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare).
-- `sw.js`: keeps the app working offline.
+- `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare, and painting for Remove).
+- `remove.js`: Remove. It crops a square round the painted area, scales it to 512 × 512, has LaMa fill the painted part, and blends the result back with a soft edge. Removals are kept as patches, so they show in the preview and at full size.
+- `models/`: the LaMa model (see its README). `vendor/ort-1.31.1/`: ONNX Runtime Web, CPU build.
+- `sw.js`: keeps the app working offline, keeps Remove's files after their first download, and turns on cross-origin isolation (GitHub Pages can't send those headers) so Remove can use several CPU cores.
 
 Grain and halation are sized relative to the photo, so the preview and the full-size export match.
 
@@ -36,5 +39,11 @@ For each stock, 8 to 12 openly licensed photos shot on that film were taken from
 
 ## Limits
 
+- Remove runs on the CPU: on iPhone the GPU route crashed Safari. It works on a 512 × 512 crop round what you paint, so very large areas come out soft.
 - Saved copies lose the original date and location (the browser strips them), so they show as new photos in the Photos app.
 - iOS Safari caps a canvas at about 16.7 million pixels, so 48 MP photos are saved at about 16 MP.
+
+## Credits
+
+- Remove uses [LaMa](https://github.com/advimman/lama) (Apache-2.0), in a quantized ONNX version from [othytenk/lama-int4-int8](https://huggingface.co/othytenk/lama-int4-int8).
+- [ONNX Runtime Web](https://github.com/microsoft/onnxruntime) 1.31.1 (MIT, Microsoft) runs it.

@@ -36,6 +36,7 @@
     <div id="stage">
       <canvas id="view" aria-label="Photo preview" hidden></canvas>
       <canvas id="detail" aria-hidden="true" hidden></canvas>
+      <canvas id="brushLayer" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big pick">Choose photos</button>
         <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
@@ -74,6 +75,17 @@
           <button id="resetEdits" class="reset-edits" type="button" aria-label="Reset edits"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg><span>Reset</span></button>
         </div>
         <div id="sliders" class="sliders"></div>
+        <div id="removePanel" class="remove-panel" hidden>
+          <p id="removeNote" class="remove-note"></p>
+          <div class="srow">
+            <div class="shead"><span>Brush size</span><output id="brushValue">36</output></div>
+            <input id="brushSize" type="range" min="12" max="90" step="1" value="36" aria-label="Brush size">
+          </div>
+          <div class="remove-actions">
+            <button id="removeUndo" class="ghost" type="button" disabled>Undo last</button>
+            <button id="removeClear" class="ghost" type="button" disabled>Clear all</button>
+          </div>
+        </div>
       </section>
 
       <section id="panel-frame" class="panel" hidden>

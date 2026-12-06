@@ -2,6 +2,7 @@ import { Engine } from './engine.js';
 import { LOOKS, GROUPS } from './looks.js';
 import { FRAMES, frameGeom, compose } from './frame.js';
 import { Viewport } from './zoom.js';
+import * as Remove from './remove.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -38,6 +39,7 @@ const EDIT_GROUPS = [
   { id: 'detail', name: 'Detail', tools: [
     { key: 'sharpen', label: 'Sharpen', ...up },
   ] },
+  { id: 'remove', name: 'Remove', tools: [] },
 ];
 const TOOLS = EDIT_GROUPS.flatMap((g) => g.tools);
 // The user's own edits, which start at 0 whatever the look.
@@ -59,6 +61,7 @@ const EDIT_ICONS = {
   color: '<path d="M10 4.5a2 2 0 0 1 4 0v9.3a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
   effects: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><ellipse cx="12" cy="12" rx="5.5" ry="4.5"/>',
   detail: '<path d="M12 4l8 15H4z"/>',
+  remove: '<path d="M8.5 19.5h11"/><path d="M4.8 14.7l8.4-8.4a2 2 0 0 1 2.8 0l2.7 2.7a2 2 0 0 1 0 2.8l-7.3 7.3a2 2 0 0 1-1.4.6H8.4a2 2 0 0 1-1.4-.6l-2.2-2.2a1.5 1.5 0 0 1 0-2.2z"/><path d="M9.5 10l5.5 5.5"/>',
 };
 const PRESETS_KEY = 'hues.presets.v1';
 const STRENGTH = { key: 'strength', min: 0, max: 1, fmt: pct };
@@ -82,6 +85,8 @@ const els = {
   sheet: $('sheet'), result: $('result'), resultGrid: $('resultGrid'), sheetNote: $('sheetNote'),
   share: $('share'), done: $('done'),
   busy: $('busy'), busyText: $('busyText'), error: $('error'),
+  removePanel: $('removePanel'), removeNote: $('removeNote'), brushSize: $('brushSize'), brushValue: $('brushValue'),
+  removeUndo: $('removeUndo'), removeClear: $('removeClear'), brushLayer: $('brushLayer'),
 };
 
 // The edits of the photo on screen. Each photo keeps its own copy (photo.edits);
@@ -100,6 +105,7 @@ const state = {
   stamp: false,
   date: '',
   editGroup: 'light',
+  tab: 'looks',
   compare: false,
 };
 applyLookDefaults();
@@ -110,7 +116,10 @@ let preview = null; // canvas, at most PREVIEW_MAX on its longest side
 let output = null; // { files, thumbs, url } of the last save
 let pending = false;
 
-let photos = []; // { id, file, thumb, date, seed, edits, failed }
+let photos = []; // { id, file, thumb, date, seed, edits, failed, removals }
+const FEATHER = 4; // px (of the 512 px patch) of soft edge around a removal
+let stroke = null; // the Remove stroke being painted: { pts, r, screen, t, moved }
+let removing = false; // true while the model works
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
 let nextId = 1;
@@ -134,6 +143,7 @@ const viewport = new Viewport(els.stage, {
   onChange: syncZoom,
   onHold: setCompare,
   onSettle: scheduleSharp,
+  paint: { active: removeActive, start: strokeStart, move: strokeMove, end: strokeEnd, cancel: strokeCancel },
 });
 
 let presets = loadPresets();
@@ -141,7 +151,22 @@ buildLooks();
 buildTools();
 buildFrames();
 wire();
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('controllerchange', isolate);
+  isolate();
+}
+
+// Remove runs faster on several CPU cores, which needs cross-origin isolation.
+// The service worker adds the headers, but only to pages it serves, so a page
+// opened before it took over reloads once (only while no photo is open).
+function isolate() {
+  if (globalThis.crossOriginIsolated || photos.length || !navigator.serviceWorker.controller) return;
+  const tries = Number(sessionStorage.getItem('hues.isolate') || 0);
+  if (tries >= 2) return;
+  sessionStorage.setItem('hues.isolate', String(tries + 1));
+  location.reload();
+}
 
 function params(look = state.look, overrides = {}) {
   return editParams({ ...state, look }, state.seed, overrides);
@@ -377,6 +402,12 @@ function syncControls() {
   for (const b of els.editGroups.children) {
     b.setAttribute('aria-selected', String(b.dataset.group === state.editGroup));
   }
+  const removing = state.editGroup === 'remove';
+  els.sliders.hidden = removing;
+  els.removePanel.hidden = !removing;
+  // Kept in place but hidden, so the group buttons don't move.
+  els.resetEdits.style.visibility = removing ? 'hidden' : '';
+  syncRemove();
   for (const row of els.sliders.children) {
     row.hidden = row.dataset.group !== state.editGroup;
     syncSlider(row, TOOLS.find((t) => t.key === row.dataset.key));
@@ -561,8 +592,15 @@ function wire() {
         t.setAttribute('aria-selected', String(t === tab));
       }
       for (const id of ['looks', 'edit', 'frame']) $(`panel-${id}`).hidden = tab.dataset.tab !== id;
+      state.tab = tab.dataset.tab;
+      syncRemove();
     });
   }
+
+  els.brushSize.addEventListener('input', syncBrush);
+  syncBrush();
+  els.removeUndo.addEventListener('click', undoRemoval);
+  els.removeClear.addEventListener('click', clearRemovals);
 
   els.presetRename.addEventListener('click', () => presetMenuAction('rename'));
   els.presetUpdate.addEventListener('click', () => presetMenuAction('update'));
@@ -633,8 +671,14 @@ function resetPhoto() {
   const p = currentPhoto();
   if (!p) return;
   saveEdits();
-  undoFn = restoreEdits([p]);
+  const putBack = restoreEdits([p]);
+  const removals = p.removals || [];
+  undoFn = () => {
+    putBack();
+    setRemovals(p, removals);
+  };
   setEditsOf(p, originalEdits());
+  if (removals.length) setRemovals(p, []);
   showToast('Photo reset to the original');
 }
 
@@ -926,10 +970,7 @@ async function loadPhoto(id) {
     const s = Math.min(1, PREVIEW_MAX / Math.max(w, h), engine.maxSize / Math.max(w, h));
     if (preview) preview.width = preview.height = 0;
     preview = canvas(Math.round(w * s), Math.round(h * s));
-    const ctx = preview.getContext('2d');
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, 0, 0, preview.width, preview.height);
-    engine.setSource(preview);
+    drawPreview(p);
 
     state.seed = p.seed;
     state.date = p.date;
@@ -1065,7 +1106,7 @@ function setCompare(on) {
 // Everything that changes the developed photo; a full-size render made for
 // zooming is reused only while this stays the same.
 function renderKey() {
-  return JSON.stringify([currentId, state.seed, state.date, ...EDIT_KEYS.map((k) => (k === 'look' ? state.look.id : state[k]))]);
+  return JSON.stringify([currentId, state.seed, state.date, currentPhoto()?.removals?.length || 0, ...EDIT_KEYS.map((k) => (k === 'look' ? state.look.id : state[k]))]);
 }
 
 // The scale (of the full photo) a save would use, so zooming never shows
@@ -1170,7 +1211,7 @@ async function buildSharp() {
   await nextFrame();
   try {
     if (token !== loadToken || key !== renderKey() || !viewport.zoomed) return;
-    const d = develop(img, { date: state.date, seed: state.seed }, need);
+    const d = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals }, need);
     dropSharp();
     sharp = { key, ...d };
   } catch {
@@ -1188,12 +1229,270 @@ function dropSharp() {
   sharp = null;
 }
 
+// ---------- remove ----------
+
+// A removal is a 512 px patch (the model's fill, with soft edges) and the
+// square of the full-size photo it covers: { x, y, side, patch }. They are
+// painted over the photo in order, at whatever size it's drawn.
+
+function syncBrush() {
+  const b = els.brushSize;
+  els.brushValue.textContent = b.value;
+  b.style.setProperty('--a', '0%');
+  b.style.setProperty('--b', `${((b.value - b.min) / (b.max - b.min)) * 100}%`);
+}
+
+function removeActive() {
+  return state.tab === 'edit' && state.editGroup === 'remove' && Boolean(img) && !removing;
+}
+
+function syncRemove() {
+  const on = state.tab === 'edit' && state.editGroup === 'remove' && Boolean(img);
+  els.stage.classList.toggle('painting', on);
+  if (!on) clearBrush();
+  const p = currentPhoto();
+  const n = p?.removals?.length || 0;
+  els.removeUndo.disabled = !n || removing;
+  els.removeClear.disabled = !n || removing;
+  els.removeNote.textContent = removing
+    ? 'Removing…'
+    : Remove.isReady()
+      ? 'Paint over what to remove. Pinch with two fingers to zoom in.'
+      : 'Paint over what to remove. The first time, Remove downloads 37 MB and takes a little longer.';
+}
+
+function drawPreview(p) {
+  const ctx = preview.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, 0, 0, preview.width, preview.height);
+  paintRemovals(ctx, p?.removals, preview.width / img.naturalWidth);
+  engine.setSource(preview);
+}
+
+// Draws removals onto a copy of the photo made at scale k of its full size
+// (offset by ox, oy full-size px when the copy is only part of the photo).
+function paintRemovals(ctx, removals, k, ox = 0, oy = 0) {
+  if (!removals?.length) return;
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  for (const r of removals) ctx.drawImage(r.patch, (r.x - ox) * k, (r.y - oy) * k, r.side * k, r.side * k);
+  ctx.restore();
+}
+
+// Where the photo itself sits on screen now (stage CSS px), zoomed or not.
+function photoBox() {
+  if (!viewGeom) return null;
+  const r = viewport.zoomed ? viewport.rect : viewBase;
+  const { g, iw, ih } = viewGeom;
+  const k = r.w / g.outW;
+  return { x: r.x + g.x * k, y: r.y + g.y * k, w: iw * k, h: ih * k };
+}
+
+function toPhoto(p) {
+  const b = photoBox();
+  return { x: ((p.x - b.x) / b.w) * img.naturalWidth, y: ((p.y - b.y) / b.h) * img.naturalHeight };
+}
+
+function strokeStart(p) {
+  if (!photoBox()) return;
+  const b = photoBox();
+  const r = (Number(els.brushSize.value) / 2) * (img.naturalWidth / b.w);
+  stroke = { pts: [toPhoto(p)], r, screen: [p], t: performance.now(), moved: false };
+  drawBrush();
+}
+
+function strokeMove(p) {
+  if (!stroke) return;
+  stroke.pts.push(toPhoto(p));
+  stroke.screen.push(p);
+  const o = stroke.screen[0];
+  if (Math.hypot(p.x - o.x, p.y - o.y) > 4) stroke.moved = true;
+  drawBrush();
+}
+
+function strokeCancel() {
+  stroke = null;
+  clearBrush();
+}
+
+function strokeEnd() {
+  if (!stroke) return;
+  const s = stroke;
+  stroke = null;
+  // A quick tap is more likely an accident than a dot to remove.
+  if (!s.moved && performance.now() - s.t < 250) {
+    clearBrush();
+    return;
+  }
+  runRemoval(s);
+}
+
+// The red stroke on screen while painting and while the model works.
+function drawBrush() {
+  const c = els.brushLayer;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = els.stage.clientWidth;
+  const H = els.stage.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    c.style.width = `${W}px`;
+    c.style.height = `${H}px`;
+  }
+  c.hidden = false;
+  const g = c.getContext('2d');
+  g.clearRect(0, 0, c.width, c.height);
+  if (!stroke) return;
+  g.save();
+  g.scale(dpr, dpr);
+  g.strokeStyle = g.fillStyle = 'rgba(255, 60, 50, 0.55)';
+  g.lineWidth = Number(els.brushSize.value);
+  g.lineCap = g.lineJoin = 'round';
+  g.beginPath();
+  stroke.screen.forEach((q, i) => (i ? g.lineTo(q.x, q.y) : g.moveTo(q.x, q.y)));
+  if (stroke.screen.length === 1) g.lineTo(stroke.screen[0].x + 0.1, stroke.screen[0].y);
+  g.stroke();
+  g.restore();
+}
+
+function clearBrush() {
+  const c = els.brushLayer;
+  c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  c.hidden = true;
+}
+
+async function runRemoval(s) {
+  const p = currentPhoto();
+  if (!p || !img) return;
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  // The painted area, then a square around it with as much context again.
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const q of s.pts) {
+    x0 = Math.min(x0, q.x - s.r); y0 = Math.min(y0, q.y - s.r);
+    x1 = Math.max(x1, q.x + s.r); y1 = Math.max(y1, q.y + s.r);
+  }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
+  if (x1 <= x0 || y1 <= y0) {
+    clearBrush();
+    return;
+  }
+  const minSide = Math.min(W, H);
+  const side = Math.round(Math.min(minSide, Math.max((x1 - x0) * 2, (y1 - y0) * 2, Math.min(384, minSide))));
+  const x = Math.round(Math.min(Math.max((x0 + x1) / 2 - side / 2, 0), W - side));
+  const y = Math.round(Math.min(Math.max((y0 + y1) / 2 - side / 2, 0), H - side));
+  const S = Remove.SIZE;
+  const k = S / side;
+
+  // What the model sees: the area as it is now, earlier removals included.
+  const area = canvas(S, S);
+  const ag = area.getContext('2d');
+  ag.imageSmoothingQuality = 'high';
+  ag.drawImage(img, x, y, side, side, 0, 0, S, S);
+  paintRemovals(ag, p.removals, k, x, y);
+
+  // The hole: the stroke, grown by the soft edge so the edge is all new.
+  const m = canvas(S, S);
+  const mg = m.getContext('2d');
+  mg.strokeStyle = '#fff';
+  mg.lineCap = mg.lineJoin = 'round';
+  mg.lineWidth = 2 * s.r * k + 2 * FEATHER;
+  mg.beginPath();
+  s.pts.forEach((q, i) => (i ? mg.lineTo((q.x - x) * k, (q.y - y) * k) : mg.moveTo((q.x - x) * k, (q.y - y) * k)));
+  if (s.pts.length === 1) mg.lineTo((s.pts[0].x - x) * k + 0.1, (s.pts[0].y - y) * k);
+  mg.stroke();
+  const md = mg.getImageData(0, 0, S, S).data;
+  const hole = new Uint8Array(S * S);
+  for (let i = 0; i < hole.length; i++) hole[i] = md[i * 4 + 3] > 0 ? 1 : 0;
+  m.width = m.height = 0;
+
+  removing = true;
+  syncRemove();
+  const token = loadToken;
+  try {
+    if (!Remove.isReady()) await Remove.prepare((t) => setBusy(t));
+    setBusy('Removing…');
+    await nextFrame();
+    const fill = await Remove.inpaint(area, hole);
+    if (token !== loadToken || currentPhoto() !== p) return; // the photo changed meanwhile
+    // Keep the fill only inside the hole, fading out over its edge.
+    const fg = fill.getContext('2d');
+    const im = fg.getImageData(0, 0, S, S);
+    const a = softEdge(hole, S, FEATHER);
+    for (let i = 0; i < a.length; i++) im.data[i * 4 + 3] = a[i];
+    fg.putImageData(im, 0, 0);
+    setRemovals(p, [...(p.removals || []), { x, y, side, patch: fill }]);
+  } catch (e) {
+    showError(`Remove didn't work. ${e.message || ''}`);
+  } finally {
+    area.width = area.height = 0;
+    removing = false;
+    setBusy(null);
+    clearBrush();
+    syncRemove();
+  }
+}
+
+// Blurs a 0/1 mask into 0..255 alpha (two box blurs of radius r).
+function softEdge(hole, S, r) {
+  let a = Float32Array.from(hole, (v) => v * 255);
+  const tmp = new Float32Array(a.length);
+  const pass = (src, dst, dx, dy) => {
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        let sum = 0, n = 0;
+        for (let t = -r; t <= r; t++) {
+          const xx = x + t * dx, yy = y + t * dy;
+          if (xx < 0 || yy < 0 || xx >= S || yy >= S) continue;
+          sum += src[yy * S + xx];
+          n++;
+        }
+        dst[y * S + x] = sum / n;
+      }
+    }
+  };
+  for (let i = 0; i < 2; i++) {
+    pass(a, tmp, 1, 0);
+    pass(tmp, a, 0, 1);
+  }
+  // The hole itself stays fully filled; only the outside fades.
+  return Uint8ClampedArray.from(a, (v, i) => (hole[i] ? 255 : v));
+}
+
+// Sets a photo's removals and shows the result if it's on screen.
+function setRemovals(p, list) {
+  p.removals = list;
+  if (p.id === currentId && img && preview) {
+    drawPreview(p);
+    dropSharp();
+    renderThumbs();
+    requestRender();
+  }
+  syncRemove();
+}
+
+function undoRemoval() {
+  const p = currentPhoto();
+  if (!p?.removals?.length || removing) return;
+  setRemovals(p, p.removals.slice(0, -1));
+}
+
+function clearRemovals() {
+  const p = currentPhoto();
+  if (!p?.removals?.length || removing) return;
+  const list = p.removals;
+  setRemovals(p, []);
+  undoFn = () => setRemovals(p, list);
+  showToast(list.length === 1 ? 'Removal cleared' : `${list.length} removals cleared`);
+}
+
 // ---------- saving ----------
 
 // Develops image with the current settings at scale (of its full size), capped
 // at what iOS can hold. Leaves the engine on this photo: callers put the
 // preview back.
-function develop(image, { date, seed, edits = editsOf(state) }, scale = 1) {
+function develop(image, { date, seed, edits = editsOf(state), removals = [] }, scale = 1) {
   const w = image.naturalWidth;
   const h = image.naturalHeight;
   const s = Math.min(scale, exportScale(w, h, edits.frame));
@@ -1204,6 +1503,7 @@ function develop(image, { date, seed, edits = editsOf(state) }, scale = 1) {
   const tctx = tmp.getContext('2d');
   tctx.imageSmoothingQuality = 'high';
   tctx.drawImage(image, 0, 0, iw, ih);
+  paintRemovals(tctx, removals, iw / w);
   engine.setSource(tmp);
   tmp.width = tmp.height = 0;
   tmp = null;
@@ -1232,7 +1532,7 @@ async function exportImage() {
   setBusy('Developing at full size…');
   await nextFrame();
   try {
-    const { out } = develop(img, { date: state.date, seed: state.seed });
+    const { out } = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals });
     const blob = await toJpeg(out);
     out.width = out.height = 0;
     setOutput([new File([blob], fileName(state.date), { type: 'image/jpeg' })], null);
@@ -1259,7 +1559,7 @@ async function exportAll() {
       const im = isCurrent ? img : await decode(p.file);
       try {
         if (!p.date) p.date = await photoDate(p.file);
-        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits });
+        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits, removals: p.removals });
         const blob = await toJpeg(out);
         const t = canvas(240, Math.max(1, Math.round((240 * out.height) / out.width)));
         t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);
