@@ -7,11 +7,13 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 ## What it does
 
 - **Film presets:** Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock and are tuned against real scans (see below); they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
+- **Several photos at once:** pick up to 20; a review screen lets you take out wrong picks or add more before they open (the Photos button brings it back any time). Switch photos from the strip; the look and settings apply to all of them.
+- **Zoom:** pinch, drag and double-tap. When you stop moving, Hues redraws what you see from the full-size photo, so grain and detail show as they will be saved.
 - **Styles:** Original, Disposable, Low Light, Film Grade, Faded 80s.
 - **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
-- **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result.
+- **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result. With several photos, "Save all" develops each one and hands them to the share sheet together.
 
 ## How it works
 
@@ -20,7 +22,8 @@ Plain HTML, CSS and JavaScript, no build step and no dependencies.
 - `engine.js`: the WebGL2 pipeline. One pass finds highlights for halation, two blur passes spread them, and a final pass grades colour (exposure, white balance, tone curve, split toning, saturation, fade), then adds vignette and grain.
 - `looks.js`: the film presets and styles, as plain numbers.
 - `frame.js`: frames and the date stamp, drawn on a 2D canvas.
-- `app.js`: the interface, loading photos, reading the photo date, saving.
+- `app.js`: the interface, choosing and reviewing photos, reading the photo date, zoomed rendering, saving.
+- `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare).
 - `sw.js`: keeps the app working offline.
 
 Grain and halation are sized relative to the photo, so the preview and the full-size export match.

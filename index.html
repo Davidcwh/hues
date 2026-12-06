@@ -19,7 +19,10 @@
   <header class="top">
     <h1>Hues</h1>
     <div class="actions">
-      <button id="open" class="ghost" hidden>Open</button>
+      <button id="open" class="ghost photos-btn" hidden aria-label="Photos: change or add">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+        <span>Photos</span><span id="openCount" class="count"></span>
+      </button>
       <button id="save" class="primary" hidden>Save</button>
     </div>
   </header>
@@ -27,13 +30,19 @@
   <main>
     <div id="stage">
       <canvas id="view" aria-label="Photo preview" hidden></canvas>
+      <canvas id="detail" aria-hidden="true" hidden></canvas>
       <div id="empty">
-        <button id="pick" class="primary big">Choose a photo</button>
+        <button id="pick" class="primary big">Choose photos</button>
         <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
-        <p class="fine">Film presets imitate the look of these stocks by eye. They aren't official or connected with Kodak, Fujifilm, Ilford or CineStill.</p>
+        <p class="fine">Film presets imitate these stocks, tuned against real film scans. They aren't official or connected with Kodak, Fujifilm, Ilford or CineStill.</p>
       </div>
-      <div id="hint" hidden>Hold the photo to compare</div>
+      <div id="hint" hidden>Hold to compare · pinch to zoom</div>
+      <button id="orig" class="orig" type="button" hidden>Hold for original</button>
+      <div id="sharpening" class="pill" hidden>Sharpening…</div>
+      <div id="stageBusy" hidden><div class="spinner"></div></div>
     </div>
+
+    <div id="photoStrip" class="pstrip" hidden aria-label="Your photos"></div>
 
     <div id="controls" hidden>
       <div class="look-head">
@@ -71,12 +80,36 @@
     </div>
   </main>
 
-  <input id="file" type="file" accept="image/*" hidden>
+  <input id="file" type="file" accept="image/*" multiple hidden>
+
+  <div id="review" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="reviewTitle">
+    <div class="review-inner">
+      <div class="review-head">
+        <h2 id="reviewTitle">Photos</h2>
+        <button id="reviewCancel" class="ghost">Cancel</button>
+      </div>
+      <p class="note">Tap × to take out a wrong pick.</p>
+      <div id="reviewGrid" class="rgrid"></div>
+      <div class="review-actions">
+        <button id="reviewAdd" class="ghost">Add more</button>
+        <button id="reviewUse" class="primary">Use</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="saveChoice" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Save">
+    <div class="choice-inner">
+      <button id="saveOne" class="primary">Save this photo</button>
+      <button id="saveAll" class="primary">Save all</button>
+      <button id="saveCancel" class="ghost">Cancel</button>
+    </div>
+  </div>
 
   <div id="sheet" hidden>
     <div class="sheet-inner">
       <img id="result" alt="Finished photo">
-      <p class="note">Long-press the photo and tap <b>Save to Photos</b>, or use the button.</p>
+      <div id="resultGrid" class="rgrid small" hidden></div>
+      <p id="sheetNote" class="note">Long-press the photo and tap <b>Save to Photos</b>, or use the button.</p>
       <div class="sheet-actions">
         <button id="share" class="primary">Save or share</button>
         <button id="done" class="ghost">Done</button>
