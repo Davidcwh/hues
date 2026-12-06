@@ -49,6 +49,7 @@
     <table id="lastTable"></table>
   </section>
   <button id="lamaCpu" type="button">LaMa on the CPU</button>
+  <button id="miganCpu" type="button">MI-GAN on the CPU</button>
   <button id="miganOld" class="ghost" type="button">MI-GAN on the GPU, older engine</button>
   <h2>Earlier tests</h2>
   <button id="lama" class="ghost" type="button">LaMa on the GPU</button>
@@ -399,6 +400,7 @@ $('gpuCheck').addEventListener('click', gpuCheck);
 $('lama').addEventListener('click', () => run('lama', 'webgpu'));
 $('migan').addEventListener('click', () => run('migan', 'webgpu'));
 $('lamaCpu').addEventListener('click', () => run('lama', 'wasm'));
+$('miganCpu').addEventListener('click', () => run('migan', 'wasm'));
 $('miganOld').addEventListener('click', () => run('migan', 'webgpu', 'old'));
 $('cores').textContent = ISOLATED
   ? `The CPU test uses ${THREADS} cores.`
