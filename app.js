@@ -324,8 +324,8 @@ function syncFlash() {
   let note = 'Lights up the people and what is in front of them, like a camera flash, and dims the room while its lights keep glowing.';
   const status = p?.flashState;
   if (on) {
-    if (status === 'loading') note = 'Getting Flash ready. The first time it downloads about 20 MB; after that it works offline.';
-    else if (status === 'finding') note = 'Finding people…';
+    if (status === 'loading') note = 'Getting Flash ready. The first time it downloads about 45 MB; after that it works offline.';
+    else if (status === 'finding') note = 'Finding people and working out what is near…';
     else if (status === 'failed') note = "Flash couldn't load. It needs a connection the first time; try again when you're online.";
     else if (p?.mask && !p.found) note = 'No one found, so the flash lights the middle of the photo.';
     else if (p?.mask) note = state.flash === 'night' ? 'People lit, room dark, lights glowing.' : 'People lit, room dimmed.';

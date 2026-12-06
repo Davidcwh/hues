@@ -11,6 +11,9 @@ void main() {
 const COMMON = `#version 300 es
 precision highp float;
 precision highp int;
+// The flash mask stores flash light / FLASH_RANGE (flash.js RANGE): 1 is the
+// light on the people, more is nearer than them.
+const float FLASH_RANGE = 1.1;
 in vec2 vUv;
 out vec4 outColor;
 vec3 toLin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
@@ -29,7 +32,7 @@ void main() {
   vec3 c = textureLod(uSrc, vUv, uLod).rgb;
   // With flash, the background is darker, so it glows less.
   float ev = uEv;
-  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, smoothstep(0.6, 1.0, texture(uMask, vUv).r));
+  if (uFlashOn > 0.5) ev += mix(uBgEv, uSubjEv, texture(uMask, vUv).r * FLASH_RANGE);
   vec3 lin = toLin(c) * exp2(ev);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
@@ -69,26 +72,27 @@ uniform sampler2D uMask;
 uniform float uFlashOn, uSubjEv, uBgEv, uLift, uBgSat, uSubjSat;
 uniform vec3 uFlashWb, uBgTint;
 
-// Flash: lights what is near (white in uMask) and lets the rest fall into a
-// dim, cool room, as when a camera exposes for its flash. Lamps and fairy
+// Flash: lights what is near (uMask: how much flash light each point gets)
+// and lets the rest fall into a dim, cool room, as when a camera exposes for
+// its flash. Lamps and fairy
 // lights in the background keep their glow. Flash light adds in proportion to
 // how light a surface is, so shadows on the subject fill in and look flat,
 // and its cooler colour turns warm room light on white things back to white.
 vec3 flash(vec3 lin) {
   if (uFlashOn < 0.5) return lin;
-  float m = smoothstep(0.6, 1.0, texture(uMask, vUv).r);
+  float m = texture(uMask, vUv).r * FLASH_RANGE;
   float l = luma(lin);
   float around = pow(texture(uHalo, vUv).g, 2.2);
-  float lamp = max(
-    smoothstep(1.25, 3.0, l / (around + 0.03)) * smoothstep(0.15, 0.5, l),
-    smoothstep(0.88, 1.0, l));
+  // A lamp is brighter than what's around it; a bright wall or snow isn't.
+  float lamp = smoothstep(1.25, 3.0, l / (around + 0.03)) * smoothstep(0.15, 0.5, l);
   // Lamps keep their brightness and glow a little more against the dark.
   vec3 bg = lin * exp2(uBgEv * (1.0 - lamp) + 0.6 * lamp);
   bg = mix(vec3(luma(bg)), bg, mix(uBgSat, 1.0, lamp));
   bg *= mix(uBgTint, vec3(1.0), lamp);
   vec3 lit = (lin * exp2(uSubjEv) + uLift * 0.25 * lin / (l + 0.25)) * uFlashWb;
   lit = max(mix(vec3(luma(lit)), lit, uSubjSat), 0.0);
-  return mix(bg, lit, m);
+  // Nearer than the people (m > 1) gets more light than they do.
+  return max(mix(bg, lit, m), 0.0);
 }
 
 vec3 rolloff(vec3 x, float s) {
