@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Hues lab: LaMa speed test</title>
+<style>
+  :root { color-scheme: dark; --bg: #0e0e0f; --panel: #1b1b1d; --line: #2c2c2f; --text: #f2f2f2; --muted: #9a9a9f; --accent: #ffb25c; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.5 -apple-system, system-ui, sans-serif;
+    padding: max(20px, env(safe-area-inset-top)) 18px max(28px, env(safe-area-inset-bottom));
+  }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 26px; line-height: 1.15; margin: 4px 0 8px; }
+  p { margin: 0 0 12px; color: var(--muted); }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 12px; padding: 14px 18px;
+    width: 100%; margin: 6px 0; background: var(--accent); color: #1a1206; min-height: 48px;
+  }
+  button.ghost { background: var(--panel); color: var(--text); font-weight: 500; }
+  button:disabled { opacity: 0.45; }
+  #status { margin: 14px 0 6px; font-weight: 600; min-height: 1.5em; }
+  .bar { height: 8px; background: var(--panel); border-radius: 4px; overflow: hidden; }
+  .bar div { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+  table { width: 100%; border-collapse: collapse; margin: 14px 0; font-size: 15px; }
+  td { padding: 8px 0; border-top: 1px solid var(--line); vertical-align: top; }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; padding-left: 12px; }
+  .pics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
+  .pics figure { margin: 0; }
+  .pics canvas { width: 100%; display: block; border-radius: 8px; background: var(--panel); }
+  figcaption { font-size: 13px; color: var(--muted); margin-top: 4px; }
+  .small { font-size: 13px; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1>LaMa speed test</h1>
+  <p>Times the object-removal model on this phone. It downloads 37 MB once (Wi-Fi is best), then fills in a test picture a few times. Keep the screen on until it says Done.</p>
+  <button id="gpu" type="button">Run on the GPU (WebGPU)</button>
+  <button id="cpu" class="ghost" type="button">Also time it on the CPU (slow)</button>
+  <div id="status">Not started.</div>
+  <div class="bar"><div id="fill"></div></div>
+  <table id="table"></table>
+  <div class="pics" id="pics" hidden>
+    <figure><canvas id="before" width="512" height="512"></canvas><figcaption>Test picture, red = area to fill</figcaption></figure>
+    <figure><canvas id="after" width="512" height="512"></canvas><figcaption>LaMa's result</figcaption></figure>
+  </div>
+  <button id="copy" class="ghost" type="button" hidden>Copy results</button>
+  <p class="small">Model: LaMa (Apache-2.0), int4/int8 build from Hugging Face, checked against a fixed SHA-256. Nothing leaves the phone.</p>
+</main>
+<script type="module">
+const ORT_VER = '1.31.1';
+const ORT_BASE = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VER}/dist/`;
+const params = new URLSearchParams(location.search);
+// Pinned to one commit, and checked by hash, so the file can't change under the test.
+const MODEL_URL = params.get('model') ||
+  'https://huggingface.co/othytenk/lama-int4-int8/resolve/b52ebb642126086fe3da1524a3b1d7629ae4c6a9/lama_int4_int8_r4.onnx';
+const MODEL_SHA = '4e3b78a253eb4abf21896811c928ffa91214b916e5d6ced24cecdd7999b4aaa1';
+const MODEL_BYTES = 36931151;
+const S = 512;
+const RUNS = 4;
+
+const $ = (id) => document.getElementById(id);
+const rows = [];
+const setStatus = (t) => ($('status').textContent = t);
+const setFill = (f) => ($('fill').style.width = `${Math.round(f * 100)}%`);
+const sec = (ms) => `${(ms / 1000).toFixed(2)} s`;
+function row(label, value) {
+  rows.push([label, value]);
+  const tr = document.createElement('tr');
+  const a = document.createElement('td'); a.textContent = label;
+  const b = document.createElement('td'); b.textContent = value;
+  tr.append(a, b);
+  $('table').append(tr);
+  $('copy').hidden = false;
+}
+
+let ort = null;
+let modelBuf = null;
+
+async function loadOrt() {
+  if (ort) return ort;
+  setStatus('Loading the runtime…');
+  ort = await import(`${ORT_BASE}ort.webgpu.min.mjs`);
+  ort.env.wasm.wasmPaths = ORT_BASE;
+  ort.env.wasm.numThreads = 1; // GitHub Pages can't turn on threads
+  return ort;
+}
+
+async function getModel() {
+  if (modelBuf) return modelBuf;
+  const t0 = performance.now();
+  let cache = null;
+  try { cache = await caches.open('hues-lab-lama'); } catch {}
+  let res = cache && (await cache.match(MODEL_URL));
+  const fromCache = Boolean(res);
+  if (!res) {
+    setStatus('Downloading the model…');
+    res = await fetch(MODEL_URL);
+    if (!res.ok) throw new Error(`Download failed (${res.status})`);
+  }
+  const total = Number(res.headers.get('content-length')) || MODEL_BYTES;
+  const reader = res.body.getReader();
+  const buf = new Uint8Array(total);
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (got + value.length > buf.length) throw new Error('The model is bigger than expected');
+    buf.set(value, got);
+    got += value.length;
+    setFill(got / total);
+    if (!fromCache) setStatus(`Downloading the model… ${(got / 1e6).toFixed(1)} of ${(total / 1e6).toFixed(1)} MB`);
+  }
+  const dl = performance.now() - t0;
+  setStatus('Checking the download…');
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf.subarray(0, got)))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (hash !== MODEL_SHA) throw new Error('The downloaded model doesn\'t match the expected file');
+  if (!fromCache && cache) {
+    try { await cache.put(MODEL_URL, new Response(buf.slice(0, got))); } catch {}
+  }
+  row(fromCache ? 'Model (already saved on the phone)' : 'Download 37 MB', fromCache ? sec(dl) : `${sec(dl)} (${(got / 1e6 / (dl / 1000)).toFixed(1)} MB/s)`);
+  modelBuf = buf.subarray(0, got);
+  return modelBuf;
+}
+
+// A simple outdoor scene with a red sign to remove, so the result is easy to judge.
+function testScene() {
+  const c = $('before');
+  const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 300);
+  sky.addColorStop(0, '#3b6fb6'); sky.addColorStop(1, '#bcd3ea');
+  g.fillStyle = sky; g.fillRect(0, 0, S, 300);
+  g.fillStyle = '#6d7f5a';
+  g.beginPath(); g.moveTo(0, 300); for (let x = 0; x <= S; x += 32) g.lineTo(x, 270 + 18 * Math.sin(x / 60)); g.lineTo(S, 300); g.fill();
+  const ground = g.createLinearGradient(0, 300, 0, S);
+  ground.addColorStop(0, '#c9b07a'); ground.addColorStop(1, '#8c6f3f');
+  g.fillStyle = ground; g.fillRect(0, 300, S, S - 300);
+  for (let y = 310; y < S; y += 14) { g.strokeStyle = `rgba(60,40,20,${0.12 + (y - 300) / 1200})`; g.beginPath(); g.moveTo(0, y); g.lineTo(S, y + 6); g.stroke(); }
+  g.fillStyle = '#555'; g.fillRect(250, 250, 12, 170);
+  g.fillStyle = '#d23b2f'; g.fillRect(205, 190, 102, 70);
+  g.fillStyle = '#fff'; g.font = 'bold 28px sans-serif'; g.fillText('STOP', 220, 236);
+  const img = g.getImageData(0, 0, S, S).data;
+  const image = new Float32Array(3 * S * S);
+  const mask = new Float32Array(S * S);
+  const hole = (x, y) => x >= 190 && x < 322 && y >= 176 && y < 432;
+  for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+    const i = y * S + x;
+    for (let k = 0; k < 3; k++) image[k * S * S + i] = img[i * 4 + k] / 255;
+    mask[i] = hole(x, y) ? 1 : 0;
+  }
+  const snapshot = g.getImageData(0, 0, S, S);
+  g.fillStyle = 'rgba(255,40,40,0.45)'; g.fillRect(190, 176, 132, 256);
+  return { image, mask, snapshot };
+}
+
+function showResult(out, scene) {
+  const g = $('after').getContext('2d');
+  const im = new ImageData(S, S);
+  let bad = 0;
+  for (let i = 0; i < S * S; i++) {
+    for (let k = 0; k < 3; k++) {
+      const v = out[k * S * S + i];
+      if (!Number.isFinite(v)) bad++;
+      im.data[i * 4 + k] = scene.mask[i] ? v : scene.snapshot.data[i * 4 + k];
+    }
+    im.data[i * 4 + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  $('pics').hidden = false;
+  return bad;
+}
+
+async function run(ep) {
+  for (const b of document.querySelectorAll('button')) b.disabled = true;
+  try {
+    if (rows.length === 0) {
+      const ua = navigator.userAgent;
+      row('Phone', [ua.match(/\(([^)]+)\)/)?.[1], ua.match(/Version\/[\d.]+/)?.[0]].filter(Boolean).join(' · '));
+    }
+    if (ep === 'webgpu') {
+      if (!navigator.gpu) throw new Error('WebGPU isn\'t available in this browser');
+      const adapter = await navigator.gpu.requestAdapter();
+      if (!adapter) throw new Error('WebGPU found no GPU');
+      const info = adapter.info || {};
+      row('GPU', [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'unnamed');
+    }
+    await loadOrt();
+    const buf = await getModel();
+    setStatus(`Preparing the model (${ep === 'webgpu' ? 'GPU' : 'CPU'})…`);
+    let t0 = performance.now();
+    const session = await ort.InferenceSession.create(buf, {
+      executionProviders: [ep],
+      extra: { session: { disable_quant_qdq: '1' } },
+    });
+    const name = ep === 'webgpu' ? 'GPU' : 'CPU';
+    row(`${name}: prepare model`, sec(performance.now() - t0));
+    const scene = testScene();
+    const feeds = {
+      image: new ort.Tensor('float32', scene.image, [1, 3, S, S]),
+      mask: new ort.Tensor('float32', scene.mask, [1, 1, S, S]),
+    };
+    const times = [];
+    let out = null;
+    for (let i = 0; i < RUNS; i++) {
+      setStatus(`${name}: run ${i + 1} of ${RUNS}…`);
+      setFill(i / RUNS);
+      await new Promise((r) => setTimeout(r, 50)); // let the screen update
+      t0 = performance.now();
+      const res = await session.run(feeds);
+      times.push(performance.now() - t0);
+      out = res.output.data;
+    }
+    setFill(1);
+    row(`${name}: first removal`, sec(times[0]));
+    const rest = times.slice(1).sort((a, b) => a - b);
+    row(`${name}: next removals (middle of ${rest.length})`, sec(rest[Math.floor(rest.length / 2)]));
+    const bad = showResult(out, scene);
+    if (bad) row(`${name}: broken pixels`, String(bad));
+    await session.release();
+    setStatus(`Done (${name}). Check the result picture, then tap Copy results.`);
+  } catch (e) {
+    setStatus(`Stopped: ${e.message || e}`);
+    row('Error', String(e.message || e).slice(0, 200));
+  } finally {
+    for (const b of document.querySelectorAll('button')) b.disabled = false;
+  }
+}
+
+$('gpu').addEventListener('click', () => run('webgpu'));
+$('cpu').addEventListener('click', () => run('wasm'));
+$('copy').addEventListener('click', async () => {
+  const text = rows.map(([a, b]) => `${a}: ${b}`).join('\n');
+  try { await navigator.clipboard.writeText(text); setStatus('Copied. Paste it into the chat.'); }
+  catch { setStatus('Couldn\'t copy. A screenshot works too.'); }
+});
+</script>
+</body>
+</html>
