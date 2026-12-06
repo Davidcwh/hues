@@ -6,7 +6,8 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 
 ## What it does
 
-- **Looks:** Warm Film, Slide, Tungsten, Mono, Disposable, Low Light, Film Grade, Faded 80s.
+- **Film presets:** Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock's look by eye; they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
+- **Styles:** Original, Disposable, Low Light, Film Grade, Faded 80s.
 - **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
@@ -17,7 +18,7 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 Plain HTML, CSS and JavaScript, no build step and no dependencies.
 
 - `engine.js`: the WebGL2 pipeline. One pass finds highlights for halation, two blur passes spread them, and a final pass grades colour (exposure, white balance, tone curve, split toning, saturation, fade), then adds vignette and grain.
-- `looks.js`: the looks, as plain numbers.
+- `looks.js`: the film presets and styles, as plain numbers.
 - `frame.js`: frames and the date stamp, drawn on a 2D canvas.
 - `app.js`: the interface, loading photos, reading the photo date, saving.
 - `sw.js`: keeps the app working offline.

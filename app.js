@@ -1,5 +1,5 @@
 import { Engine } from './engine.js';
-import { LOOKS } from './looks.js';
+import { LOOKS, GROUPS } from './looks.js';
 import { FRAMES, frameGeom, compose } from './frame.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
@@ -19,7 +19,7 @@ const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette'];
 const $ = (id) => document.getElementById(id);
 const els = {
   view: $('view'), stage: $('stage'), empty: $('empty'), hint: $('hint'),
-  controls: $('controls'), looks: $('looks'), tools: $('tools'),
+  controls: $('controls'), looks: $('looks'), groups: $('groups'), about: $('about'), tools: $('tools'),
   slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
   open: $('open'), save: $('save'), pick: $('pick'), sheet: $('sheet'),
@@ -28,7 +28,8 @@ const els = {
 };
 
 const state = {
-  look: LOOKS[1],
+  look: LOOKS[0],
+  group: LOOKS[0].group,
   strength: 1,
   userEv: 0,
   userTemp: 0,
@@ -85,13 +86,27 @@ function applyLookDefaults() {
 // ---------- building the controls ----------
 
 function buildLooks() {
+  for (const g of GROUPS) {
+    const b = document.createElement('button');
+    b.textContent = g.name;
+    b.dataset.group = g.id;
+    b.setAttribute('role', 'tab');
+    b.addEventListener('click', () => {
+      state.group = g.id;
+      els.looks.scrollLeft = 0;
+      syncControls();
+    });
+    els.groups.append(b);
+  }
   els.looks.innerHTML = '';
   for (const look of LOOKS) {
     const b = document.createElement('button');
     b.className = 'look';
     b.setAttribute('role', 'option');
     b.dataset.id = look.id;
-    b.innerHTML = `<canvas width="136" height="136"></canvas><span>${look.name}</span>`;
+    b.dataset.group = look.group;
+    b.title = look.name;
+    b.innerHTML = `<canvas width="160" height="160"></canvas><span>${look.short || look.name}</span>`;
     b.addEventListener('click', () => {
       state.look = look;
       applyLookDefaults();
@@ -156,9 +171,14 @@ function syncResetOne() {
 }
 
 function syncControls() {
+  for (const b of els.groups.children) {
+    b.setAttribute('aria-selected', String(b.dataset.group === state.group));
+  }
   for (const b of els.looks.children) {
     b.setAttribute('aria-selected', String(b.dataset.id === state.look.id));
+    b.hidden = b.dataset.group !== state.group;
   }
+  els.about.textContent = state.look.about;
   for (const b of els.tools.querySelectorAll('[data-key]')) {
     b.setAttribute('aria-pressed', String(b.dataset.key === state.tool));
   }
@@ -332,7 +352,7 @@ function renderPreview() {
 }
 
 function renderThumbs() {
-  const size = 136;
+  const size = 160;
   const s = size / Math.min(preview.width, preview.height);
   const tw = Math.max(size, Math.round(preview.width * s));
   const th = Math.max(size, Math.round(preview.height * s));
