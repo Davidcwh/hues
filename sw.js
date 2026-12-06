@@ -1,6 +1,6 @@
 // Network first (so updates show up straight away), cache as the fallback
 // so the app still opens with no signal.
-const CACHE = 'hues-v9';
+const CACHE = 'hues-v10';
 const SHELL = [
   './',
   'index.html',
@@ -17,7 +17,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -35,7 +35,9 @@ self.addEventListener('fetch', (e) => {
     (async () => {
       const cache = await caches.open(CACHE);
       try {
-        const res = await withTimeout(fetch(req), 4000);
+        // no-cache: ask the server every time. GitHub Pages lets the browser keep
+        // files for 10 minutes, which can pair a new page with an old script.
+        const res = await withTimeout(fetch(req, { cache: 'no-cache' }), 4000);
         if (res.ok) cache.put(req, res.clone());
         return res;
       } catch {
