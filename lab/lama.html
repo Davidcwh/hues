@@ -42,15 +42,18 @@
 <main>
   <h1>Remove speed test</h1>
   <p>Times two object-removal models on this phone. Each downloads about 30–37 MB once (Wi-Fi is best), then fills in a test picture a few times. Keep the screen on until it says Done. If the page goes blank, open it again: it shows how far the last test got.</p>
+  <p id="cores"></p>
   <section id="last" hidden>
     <h2>The last test stopped early</h2>
     <p id="lastWhere"></p>
     <table id="lastTable"></table>
   </section>
-  <button id="lama" type="button">LaMa on the GPU</button>
-  <button id="migan" class="ghost" type="button">MI-GAN on the GPU (lighter)</button>
+  <button id="lamaCpu" type="button">LaMa on the CPU</button>
+  <button id="miganOld" class="ghost" type="button">MI-GAN on the GPU, older engine</button>
+  <h2>Earlier tests</h2>
+  <button id="lama" class="ghost" type="button">LaMa on the GPU</button>
+  <button id="migan" class="ghost" type="button">MI-GAN on the GPU</button>
   <button id="gpuCheck" class="ghost" type="button">GPU memory check</button>
-  <button id="lamaCpu" class="ghost" type="button">LaMa on the CPU (slow)</button>
   <div id="status">Not started.</div>
   <div class="bar"><div id="fill"></div></div>
   <table id="table"></table>
@@ -62,8 +65,27 @@
   <p class="small">Models: LaMa (Apache-2.0, int4/int8 build) and MI-GAN (MIT), from Hugging Face, pinned and checked against a fixed SHA-256. Nothing leaves the phone.</p>
 </main>
 <script type="module">
-const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const params = new URLSearchParams(location.search);
+
+// Several CPU cores need cross-origin isolation, which the lab's own service worker
+// (lab/sw.js) turns on. The first visit registers it and reloads once. ?threads=1 skips it.
+if (!globalThis.crossOriginIsolated && 'serviceWorker' in navigator && params.get('threads') !== '1'
+    && !sessionStorage.getItem('labIsolate')) {
+  sessionStorage.setItem('labIsolate', '1');
+  try {
+    await navigator.serviceWorker.register('./sw.js');
+    await navigator.serviceWorker.ready;
+    location.reload();
+    await new Promise(() => {}); // stop here until the reload
+  } catch {}
+}
+const ISOLATED = globalThis.crossOriginIsolated === true;
+const THREADS = Number(params.get('threads')) || (ISOLATED ? Math.max(2, Math.min(navigator.hardwareConcurrency || 4, 6)) : 1);
+// Isolated, the runtime comes from this site (through the service worker) so its threads can start.
+const ORT_BASE = ISOLATED ? new URL('./ort/', location.href).href : 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+// Two GPU engines in the same runtime: the newer one (built in C++) and the older one (JSEP).
+// LaMa fails on the older one (an Add between the Fourier branches), even on the Mac.
+const ENGINES = { new: 'ort.webgpu.min.mjs', old: 'ort.min.mjs' };
 const S = 512;
 const RUNS = 4;
 const LOG_KEY = 'hues-lab-log';
@@ -169,14 +191,15 @@ if (globalThis.GPUDevice) {
   };
 }
 
-let ort = null;
-async function loadOrt() {
-  if (ort) return ort;
+const engines = {};
+async function loadOrt(engine) {
+  if (engines[engine]) return engines[engine];
   setStatus('Loading the runtime…');
-  ort = await import(`${ORT_BASE}ort.webgpu.min.mjs`);
-  ort.env.wasm.wasmPaths = ORT_BASE;
-  ort.env.wasm.numThreads = 1; // GitHub Pages can't turn on threads
-  return ort;
+  const o = await import(`${ORT_BASE}${ENGINES[engine]}`);
+  o.env.wasm.wasmPaths = ORT_BASE;
+  o.env.wasm.numThreads = THREADS;
+  engines[engine] = o;
+  return o;
 }
 
 async function getModel(m) {
@@ -215,9 +238,10 @@ async function getModel(m) {
 // Session settings, changeable from the address for testing: ?qdq=1&cache=bucket
 // Weights stay compressed (unpacking them, qdq=1, grows the runtime to ~700 MB), and GPU
 // buffers are freed when not needed (the default, bucket, holds ~740 MB of GPU memory).
-function sessionOptions(ep) {
+function sessionOptions(ep, engine) {
   const cache = params.get('cache') || 'lazyRelease';
-  const o = { executionProviders: [ep === 'webgpu' ? { name: 'webgpu', storageBufferCacheMode: cache } : ep] };
+  const gpuOpt = engine === 'new' ? { name: 'webgpu', storageBufferCacheMode: cache } : 'webgpu';
+  const o = { executionProviders: [ep === 'webgpu' ? gpuOpt : ep] };
   if (params.get('qdq') === '1') o.extra = { session: { disable_quant_qdq: '1' } };
   return o;
 }
@@ -269,9 +293,9 @@ function showResult(m, out, sc) {
 
 const gpuRows = (name) => row(`${name}: most GPU memory in use`, `${MB(gpu.peak)} (biggest buffer ${MB(gpu.biggest)})`);
 
-async function run(key, ep) {
+async function run(key, ep, engine = 'new') {
   const m = MODELS[key];
-  const name = `${m.name} ${ep === 'webgpu' ? 'GPU' : 'CPU'}`;
+  const name = `${m.name} ${ep === 'webgpu' ? (engine === 'old' ? 'GPU (older engine)' : 'GPU') : `CPU (${THREADS} core${THREADS > 1 ? 's' : ''})`}`;
   for (const b of document.querySelectorAll('button')) b.disabled = true;
   log.done = false;
   gpu.peak = gpu.live; gpu.biggest = 0; gpu.savedAt = gpu.live;
@@ -284,11 +308,11 @@ async function run(key, ep) {
       else row('GPU', 'WebGPU not available');
     }
     if (ep === 'webgpu' && !navigator.gpu) throw new Error('WebGPU isn\'t available in this browser');
-    await loadOrt();
+    const ort = await loadOrt(engine);
     let buf = await getModel(m);
     setStatus(`${name}: preparing the model…`);
     let t0 = performance.now();
-    const session = await ort.InferenceSession.create(buf, sessionOptions(ep));
+    const session = await ort.InferenceSession.create(buf, sessionOptions(ep, engine));
     buf = null;
     row(`${name}: prepare model`, sec(performance.now() - t0));
     row(`${name}: runtime memory`, wasmMB());
@@ -375,6 +399,10 @@ $('gpuCheck').addEventListener('click', gpuCheck);
 $('lama').addEventListener('click', () => run('lama', 'webgpu'));
 $('migan').addEventListener('click', () => run('migan', 'webgpu'));
 $('lamaCpu').addEventListener('click', () => run('lama', 'wasm'));
+$('miganOld').addEventListener('click', () => run('migan', 'webgpu', 'old'));
+$('cores').textContent = ISOLATED
+  ? `The CPU test uses ${THREADS} cores.`
+  : 'The CPU test uses 1 core (this page couldn\'t turn on several).';
 $('copy').addEventListener('click', async () => {
   const lines = [];
   if (last && !last.done) lines.push(`Last test stopped while: ${last.stage} (GPU memory ${MB(last.gpuPeak || 0)})`, ...last.rows.map(([a, b]) => `  ${a}: ${b}`));
