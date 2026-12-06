@@ -517,7 +517,10 @@ function wire() {
     if (!files.length) return;
     if (!staged) staged = photos.slice();
     addFiles(files);
-    openReview();
+    // Picked photos open straight away. The review screen (the Photos
+    // button) is only for taking photos out or adding more.
+    if (els.review.hidden) useStaged();
+    else openReview();
   });
   els.reviewAdd.addEventListener('click', () => els.file.click());
   els.resetPhoto.addEventListener('click', resetPhoto);
@@ -950,7 +953,18 @@ async function loadPhoto(id) {
     requestRender();
     els.looks.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   } catch (e) {
-    if (token === loadToken) showError(`Couldn't open that photo. ${e.message || ''}`);
+    if (token !== loadToken) return;
+    // With no review step, a photo that can't be opened is dropped here.
+    const i = photos.indexOf(p);
+    photos = photos.filter((x) => x !== p);
+    showError(`Couldn't open ${p.file.name}, so it was left out. ${e.message || ''}`);
+    if (!photos.length) {
+      clearPhotos();
+      return;
+    }
+    currentId = 0;
+    syncStrip();
+    loadPhoto(photos[Math.min(i, photos.length - 1)].id);
   } finally {
     if (token === loadToken) els.stageBusy.hidden = true;
   }

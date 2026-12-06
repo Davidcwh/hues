@@ -1,6 +1,6 @@
 // Network first (so updates show up straight away), cache as the fallback
 // so the app still opens with no signal.
-const CACHE = 'hues-v14';
+const CACHE = 'hues-v15';
 const SHELL = [
   './',
   'index.html',
