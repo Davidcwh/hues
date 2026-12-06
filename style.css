@@ -324,11 +324,16 @@ input[type="date"]:disabled { opacity: 0.4; }
 }
 
 /* ---------- photo strip ---------- */
+.photo-bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px 2px; }
+.photo-actions { display: flex; gap: 6px; margin-left: auto; flex: 0 0 auto; }
+.photo-actions button { padding: 6px 10px; font-size: 13px; white-space: nowrap; }
 .pstrip {
+  flex: 1;
+  min-width: 0;
   display: flex;
   gap: 6px;
   overflow-x: auto;
-  padding: 6px 12px 2px;
+  padding: 0;
   scrollbar-width: none;
 }
 .pstrip::-webkit-scrollbar { display: none; }
@@ -399,3 +404,22 @@ button:disabled { opacity: 0.4; }
 #saveChoice { align-items: flex-end; background: rgba(10, 8, 7, 0.7); }
 .choice-inner { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 420px; }
 .choice-inner button { padding: 14px; font-size: 16px; }
+
+#toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(env(safe-area-inset-bottom) + 12px);
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #2b241e;
+  border: 1px solid var(--line);
+  color: var(--text);
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
+  font-size: 14px;
+}
+#toast span { flex: 1; }
+#toast button { color: var(--accent); font-weight: 600; padding: 8px 12px; }

@@ -18,6 +18,9 @@ const TOOLS = [
   { key: 'vignette', label: 'Vignette', min: 0, max: 1, step: 0.01, fmt: pct },
 ];
 const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette'];
+// A photo's own edits (its date and grain pattern are kept separately).
+const EDIT_KEYS = ['look', 'strength', 'userEv', 'userTemp', 'grain', 'grainSize', 'halation', 'vignette', 'frame', 'stamp'];
+const ORIGINAL = LOOKS.find((l) => l.id === 'none');
 
 const $ = (id) => document.getElementById(id);
 const els = {
@@ -27,6 +30,7 @@ const els = {
   slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
   open: $('open'), openCount: $('openCount'), save: $('save'), pick: $('pick'), photoStrip: $('photoStrip'),
+  photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
   review: $('review'), reviewTitle: $('reviewTitle'), reviewGrid: $('reviewGrid'),
   reviewAdd: $('reviewAdd'), reviewUse: $('reviewUse'), reviewCancel: $('reviewCancel'),
   saveChoice: $('saveChoice'), saveOne: $('saveOne'), saveAll: $('saveAll'), saveCancel: $('saveCancel'),
@@ -35,7 +39,8 @@ const els = {
   busy: $('busy'), busyText: $('busyText'), error: $('error'),
 };
 
-// Settings are shared by every photo in the batch; date and grain seed are per photo.
+// The edits of the photo on screen. Each photo keeps its own copy (photo.edits);
+// these are saved back to it before switching or saving.
 const state = {
   look: LOOKS[0],
   group: LOOKS[0].group,
@@ -61,7 +66,7 @@ let preview = null; // canvas, at most PREVIEW_MAX on its longest side
 let output = null; // { files, thumbs, url } of the last save
 let pending = false;
 
-let photos = []; // { id, file, thumb, date, seed, failed }
+let photos = []; // { id, file, thumb, date, seed, edits, failed }
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
 let nextId = 1;
@@ -94,18 +99,49 @@ wire();
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 function params(look = state.look, overrides = {}) {
+  return editParams({ ...state, look }, state.seed, overrides);
+}
+
+// Engine numbers for a set of edits.
+function editParams(e, seed, overrides = {}) {
   return {
-    ...look,
-    strength: state.strength,
-    userEv: state.userEv,
-    userTemp: state.userTemp,
-    grain: state.grain,
-    grainSize: state.grainSize,
-    halation: state.halation,
-    vignette: state.vignette,
-    seed: state.seed,
+    ...e.look,
+    strength: e.strength,
+    userEv: e.userEv,
+    userTemp: e.userTemp,
+    grain: e.grain,
+    grainSize: e.grainSize,
+    halation: e.halation,
+    vignette: e.vignette,
+    seed,
     ...overrides,
   };
+}
+
+function editsOf(src) {
+  return Object.fromEntries(EDIT_KEYS.map((k) => [k, src[k]]));
+}
+
+// No film look, frame or stamp: the photo as it came.
+function originalEdits() {
+  return { look: ORIGINAL, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
+}
+
+// The starting edits before any photo is open: the first film look.
+function defaultEdits() {
+  const look = LOOKS[0];
+  return { look, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])), frame: 'none', stamp: false };
+}
+
+// Writes the on-screen edits back to the current photo.
+function saveEdits() {
+  const p = currentPhoto();
+  if (p) p.edits = editsOf(state);
+}
+
+function useEdits(e) {
+  Object.assign(state, editsOf(e));
+  state.group = state.look.group;
 }
 
 function applyLookDefaults() {
@@ -245,6 +281,9 @@ function wire() {
     openReview();
   });
   els.reviewAdd.addEventListener('click', () => els.file.click());
+  els.resetPhoto.addEventListener('click', resetPhoto);
+  els.applyAll.addEventListener('click', applyToAll);
+  els.toastUndo.addEventListener('click', undo);
   els.reviewCancel.addEventListener('click', closeReview);
   els.reviewUse.addEventListener('click', useStaged);
 
@@ -317,6 +356,59 @@ function wire() {
   new ResizeObserver(() => requestRender()).observe(els.stage);
 }
 
+// ---------- per-photo edits ----------
+
+let undoSnap = null; // Map of photo id -> edits before the last reset or apply-to-all
+let toastTimer = 0;
+
+function setEditsOf(p, e) {
+  p.edits = { ...e };
+  if (p.id === currentId) {
+    useEdits(p.edits);
+    syncControls();
+    requestRender();
+  }
+}
+
+function resetPhoto() {
+  const p = currentPhoto();
+  if (!p) return;
+  saveEdits();
+  undoSnap = new Map([[p.id, { ...p.edits }]]);
+  setEditsOf(p, originalEdits());
+  showToast('Photo reset to the original');
+}
+
+function applyToAll() {
+  const p = currentPhoto();
+  if (!p || photos.length < 2) return;
+  saveEdits();
+  undoSnap = new Map(photos.map((x) => [x.id, { ...x.edits }]));
+  for (const x of photos) if (x !== p) x.edits = { ...p.edits };
+  showToast(`These edits are now on all ${photos.length} photos`);
+}
+
+function undo() {
+  if (!undoSnap) return;
+  saveEdits();
+  for (const [id, e] of undoSnap) {
+    const p = photos.find((x) => x.id === id);
+    if (p) setEditsOf(p, e);
+  }
+  undoSnap = null;
+  els.toast.hidden = true;
+}
+
+function showToast(text) {
+  els.toastText.textContent = text;
+  els.toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    els.toast.hidden = true;
+    undoSnap = null;
+  }, 6000);
+}
+
 // ---------- choosing photos ----------
 
 function currentPhoto() {
@@ -326,6 +418,8 @@ function currentPhoto() {
 const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 
 function addFiles(files) {
+  saveEdits();
+  const start = currentPhoto()?.edits || defaultEdits();
   const have = new Set(staged.map((p) => fileKey(p.file)));
   let left = 0;
   for (const file of files) {
@@ -335,7 +429,7 @@ function addFiles(files) {
       continue;
     }
     have.add(fileKey(file));
-    staged.push({ id: nextId++, file, thumb: null, date: null, seed: (Math.random() * 2 ** 31) | 0, failed: false });
+    staged.push({ id: nextId++, file, thumb: null, date: null, seed: (Math.random() * 2 ** 31) | 0, edits: { ...start }, failed: false });
   }
   if (left) showError(`Hues takes up to ${MAX_PHOTOS} photos at a time, so ${left} ${left === 1 ? 'was' : 'were'} left out.`);
 }
@@ -417,7 +511,7 @@ function clearPhotos() {
   dropSharp();
   viewport.reset();
   syncZoom();
-  for (const el of [els.view, els.controls, els.open, els.save, els.hint, els.stageBusy]) el.hidden = true;
+  for (const el of [els.view, els.controls, els.open, els.save, els.hint, els.stageBusy, els.toast]) el.hidden = true;
   els.empty.hidden = false;
   syncStrip();
 }
@@ -489,6 +583,8 @@ async function photoDate(file) {
 
 function syncStrip() {
   els.openCount.textContent = photos.length > 1 ? String(photos.length) : '';
+  els.photoBar.hidden = !photos.length || !preview;
+  els.applyAll.hidden = photos.length < 2;
   els.photoStrip.hidden = photos.length < 2;
   els.photoStrip.innerHTML = '';
   if (photos.length < 2) return;
@@ -525,7 +621,10 @@ async function loadPhoto(id) {
   const p = photos.find((x) => x.id === id);
   if (!p) return;
   const token = ++loadToken;
+  if (id !== currentId) saveEdits();
   currentId = id;
+  useEdits(p.edits);
+  syncControls();
   syncStrip();
   els.stageBusy.hidden = false;
   try {
@@ -558,6 +657,7 @@ async function loadPhoto(id) {
     els.controls.hidden = false;
     els.open.hidden = false;
     els.save.hidden = false;
+    syncStrip();
     if (!loadPhoto.hinted) {
       loadPhoto.hinted = true;
       els.hint.hidden = false;
@@ -566,6 +666,7 @@ async function loadPhoto(id) {
     syncControls();
     renderThumbs();
     requestRender();
+    els.looks.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   } catch (e) {
     if (token === loadToken) showError(`Couldn't open that photo. ${e.message || ''}`);
   } finally {
@@ -668,8 +769,8 @@ function renderKey() {
 
 // The scale (of the full photo) a save would use, so zooming never shows
 // more detail than the saved photo has.
-function exportScale(w, h) {
-  const g0 = frameGeom(state.frame, w, h);
+function exportScale(w, h, frame = state.frame) {
+  const g0 = frameGeom(frame, w, h);
   return Math.min(1, engine.maxSize / Math.max(w, h), Math.sqrt(EXPORT_MAX_PX / (g0.outW * g0.outH)));
 }
 
@@ -791,10 +892,10 @@ function dropSharp() {
 // Develops image with the current settings at scale (of its full size), capped
 // at what iOS can hold. Leaves the engine on this photo: callers put the
 // preview back.
-function develop(image, { date, seed }, scale = 1) {
+function develop(image, { date, seed, edits = editsOf(state) }, scale = 1) {
   const w = image.naturalWidth;
   const h = image.naturalHeight;
-  const s = Math.min(scale, exportScale(w, h));
+  const s = Math.min(scale, exportScale(w, h, edits.frame));
   let iw = Math.max(1, Math.round(w * s));
   let ih = Math.max(1, Math.round(h * s));
 
@@ -806,12 +907,12 @@ function develop(image, { date, seed }, scale = 1) {
   tmp.width = tmp.height = 0;
   tmp = null;
 
-  const got = engine.render(params(state.look, { seed }), iw, ih);
+  const got = engine.render(editParams(edits, seed), iw, ih);
   iw = got.w;
   ih = got.h;
-  const g = frameGeom(state.frame, iw, ih);
+  const g = frameGeom(edits.frame, iw, ih);
   const out = canvas(g.outW, g.outH);
-  compose(out.getContext('2d'), engine.canvas, g, iw, ih, state.frame, state.stamp ? date : null);
+  compose(out.getContext('2d'), engine.canvas, g, iw, ih, edits.frame, edits.stamp ? date : null);
   return { out, g, iw, ih, s };
 }
 
@@ -821,8 +922,8 @@ function toJpeg(c) {
   );
 }
 
-function fileName(date, n) {
-  return `hues-${date || isoDate(new Date())}-${state.look.id}${n ? `-${n}` : ''}.jpg`;
+function fileName(date, n, look = state.look) {
+  return `hues-${date || isoDate(new Date())}-${look.id}${n ? `-${n}` : ''}.jpg`;
 }
 
 async function exportImage() {
@@ -843,8 +944,9 @@ async function exportImage() {
   }
 }
 
-// Saves every photo in the batch with the current look and settings.
+// Saves every photo in the batch, each with its own edits.
 async function exportAll() {
+  saveEdits();
   const list = photos.slice();
   const files = [];
   const thumbs = [];
@@ -856,13 +958,13 @@ async function exportAll() {
       const im = isCurrent ? img : await decode(p.file);
       try {
         if (!p.date) p.date = await photoDate(p.file);
-        const { out } = develop(im, { date: p.date, seed: p.seed });
+        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits });
         const blob = await toJpeg(out);
         const t = canvas(240, Math.max(1, Math.round((240 * out.height) / out.width)));
         t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);
         thumbs.push(t.toDataURL('image/jpeg', 0.8));
         t.width = t.height = out.width = out.height = 0;
-        files.push(new File([blob], fileName(p.date, i + 1), { type: 'image/jpeg' }));
+        files.push(new File([blob], fileName(p.date, i + 1, p.edits.look), { type: 'image/jpeg' }));
       } finally {
         if (!isCurrent) release(im);
       }

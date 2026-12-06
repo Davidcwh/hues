@@ -42,7 +42,13 @@
       <div id="stageBusy" hidden><div class="spinner"></div></div>
     </div>
 
-    <div id="photoStrip" class="pstrip" hidden aria-label="Your photos"></div>
+    <div id="photoBar" class="photo-bar" hidden>
+      <div id="photoStrip" class="pstrip" hidden aria-label="Your photos"></div>
+      <div class="photo-actions">
+        <button id="resetPhoto" class="ghost" type="button">Reset photo</button>
+        <button id="applyAll" class="ghost" type="button" hidden>Apply to all</button>
+      </div>
+    </div>
 
     <div id="controls" hidden>
       <div class="look-head">
@@ -121,6 +127,8 @@
     <div class="spinner"></div>
     <p id="busyText">Working…</p>
   </div>
+
+  <div id="toast" hidden role="status"><span id="toastText"></span><button id="toastUndo" type="button">Undo</button></div>
 
   <div id="error" hidden></div>
 
