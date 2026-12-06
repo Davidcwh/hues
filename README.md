@@ -6,7 +6,7 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 
 ## What it does
 
-- **Film presets:** Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock's look by eye; they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
+- **Film presets:** Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock and are tuned against real scans (see below); they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
 - **Styles:** Original, Disposable, Low Light, Film Grade, Faded 80s.
 - **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
@@ -24,6 +24,10 @@ Plain HTML, CSS and JavaScript, no build step and no dependencies.
 - `sw.js`: keeps the app working offline.
 
 Grain and halation are sized relative to the photo, so the preview and the full-size export match.
+
+## How the film presets were tuned
+
+For each stock, 8 to 12 openly licensed photos shot on that film were taken from Wikimedia Commons (CineStill 50D had only 3). From each scan we measured black level, contrast, colour strength and the colour cast in shadows, midtones and highlights. Each preset was then run on 30 ordinary digital photos and its numbers adjusted until the same measurements landed near the real film's. The real scans showed deep blacks, normal contrast and warm midtones with clean highlights, so the presets lost most of their faded-black look and gained a midtone colour control (`midTint`). The scenes differ and every scan depends on its lab, so this matches the overall character, not exact colours. Grain and halation were not measured. The film photos are not part of this repo.
 
 ## Limits
 

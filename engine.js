@@ -54,7 +54,7 @@ uniform mat3 uMix;
 uniform float uMono;
 uniform vec3 uMonoW;
 uniform float uContrast, uShoulder, uFade, uWhite, uSat, uGreenMute;
-uniform vec3 uShadowTint, uHighTint;
+uniform vec3 uShadowTint, uMidTint, uHighTint;
 uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
 
@@ -119,7 +119,8 @@ void main() {
   d = mix(perChannel, keepHue, 0.65);
   d = sCurve(clamp(d, 0.0, 1.0), uContrast);
   float l = luma(d);
-  d += uShadowTint * (1.0 - smoothstep(0.0, 0.65, l)) + uHighTint * smoothstep(0.35, 1.0, l);
+  d += uShadowTint * (1.0 - smoothstep(0.0, 0.65, l)) + uHighTint * smoothstep(0.35, 1.0, l)
+     + uMidTint * (4.0 * l * (1.0 - l));
   float gd = clamp(d.g - max(d.r, d.b), 0.0, 1.0);
   d += vec3(0.35, -0.6, -0.1) * gd * uGreenMute;
   l = luma(d);
@@ -318,6 +319,7 @@ export class Engine {
     gl.uniform1f(u.uSat, p.sat);
     gl.uniform1f(u.uGreenMute, p.greenMute);
     gl.uniform3fv(u.uShadowTint, p.shadowTint);
+    gl.uniform3fv(u.uMidTint, p.midTint);
     gl.uniform3fv(u.uHighTint, p.highTint);
     gl.uniform1f(u.uStrength, p.strength);
     gl.uniform1f(u.uHal, p.halation);
