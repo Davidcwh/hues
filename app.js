@@ -8,26 +8,65 @@ const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
 const MAX_PHOTOS = 20; // per batch, to stay within the phone's memory when saving all
 const THUMB = 200; // px, square thumbnails for the photo strip and review
 
-const TOOLS = [
-  { key: 'strength', label: 'Strength', min: 0, max: 1, step: 0.01, fmt: pct },
-  { key: 'userEv', label: 'Exposure', min: -2, max: 2, step: 0.05, fmt: (v) => signed(v.toFixed(1)) },
-  { key: 'userTemp', label: 'Warmth', min: -1, max: 1, step: 0.01, fmt: (v) => signed(Math.round(v * 100)) },
-  { key: 'grain', label: 'Grain', min: 0, max: 1, step: 0.01, fmt: pct },
-  { key: 'grainSize', label: 'Grain size', min: 0, max: 1, step: 0.01, fmt: pct },
-  { key: 'halation', label: 'Halation', min: 0, max: 1, step: 0.01, fmt: pct },
-  { key: 'vignette', label: 'Vignette', min: 0, max: 1, step: 0.01, fmt: pct },
+// The Edit tab: groups of sliders. Signed ones run -100..100 around 0.
+const num = (v) => signed(Math.round(v * 100));
+const both = { min: -1, max: 1, step: 0.01, fmt: num };
+const up = { min: 0, max: 1, step: 0.01, fmt: (v) => String(Math.round(v * 100)) };
+const EDIT_GROUPS = [
+  { id: 'light', name: 'Light', tools: [
+    { key: 'userEv', label: 'Exposure', min: -2, max: 2, step: 0.05, fmt: (v) => signed(v.toFixed(2)) },
+    { key: 'userContrast', label: 'Contrast', ...both },
+    { key: 'highlights', label: 'Highlights', ...both },
+    { key: 'shadows', label: 'Shadows', ...both },
+    { key: 'whites', label: 'Whites', ...both },
+    { key: 'blacks', label: 'Blacks', ...both },
+  ] },
+  { id: 'color', name: 'Color', tools: [
+    { key: 'userTemp', label: 'Temperature', ...both },
+    { key: 'userTint', label: 'Tint', ...both },
+    { key: 'vibrance', label: 'Vibrance', ...both },
+    { key: 'userSat', label: 'Saturation', ...both },
+  ] },
+  { id: 'effects', name: 'Effects', tools: [
+    { key: 'clarity', label: 'Clarity', ...both },
+    { key: 'userFade', label: 'Fade', ...up },
+    { key: 'vignette', label: 'Vignette', ...up },
+    { key: 'grain', label: 'Grain', ...up },
+    { key: 'grainSize', label: 'Grain size', ...up },
+    { key: 'halation', label: 'Halation', ...up },
+  ] },
+  { id: 'detail', name: 'Detail', tools: [
+    { key: 'sharpen', label: 'Sharpen', ...up },
+  ] },
 ];
+const TOOLS = EDIT_GROUPS.flatMap((g) => g.tools);
+// The user's own edits, which start at 0 whatever the look.
+const USER_ZERO = {
+  userEv: 0, userContrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
+  userTemp: 0, userTint: 0, vibrance: 0, userSat: 0, clarity: 0, userFade: 0, sharpen: 0,
+};
+const USER_KEYS = Object.keys(USER_ZERO);
+// Effects that start at the look's own value.
 const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette'];
+// What a custom preset keeps: the look and every edit, not frame or stamp.
+const PRESET_KEYS = ['strength', ...USER_KEYS, ...LOOK_DEFAULTS];
 // A photo's own edits (its date and grain pattern are kept separately).
-const EDIT_KEYS = ['look', 'strength', 'userEv', 'userTemp', 'grain', 'grainSize', 'halation', 'vignette', 'frame', 'stamp'];
+const EDIT_KEYS = ['look', ...PRESET_KEYS, 'frame', 'stamp'];
 const ORIGINAL = LOOKS.find((l) => l.id === 'none');
+const LOOK_GROUPS = [...GROUPS, { id: 'mine', name: 'Presets' }];
+const PRESETS_KEY = 'hues.presets.v1';
+const STRENGTH = { key: 'strength', min: 0, max: 1, fmt: pct };
+const RESET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 const $ = (id) => document.getElementById(id);
 const els = {
   view: $('view'), close: $('close'), detail: $('detail'), stage: $('stage'), empty: $('empty'), hint: $('hint'),
   orig: $('orig'), sharpening: $('sharpening'), stageBusy: $('stageBusy'),
-  controls: $('controls'), looks: $('looks'), groups: $('groups'), about: $('about'), tools: $('tools'),
-  slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
+  controls: $('controls'), looks: $('looks'), groups: $('groups'), about: $('about'),
+  strengthRow: $('strengthRow'), strength: $('strength'), strengthValue: $('strengthValue'),
+  editGroups: $('editGroups'), sliders: $('sliders'), resetEdits: $('resetEdits'), frames: $('frames'),
+  presetMenu: $('presetMenu'), presetMenuTitle: $('presetMenuTitle'), presetRename: $('presetRename'),
+  presetUpdate: $('presetUpdate'), presetDelete: $('presetDelete'), presetCancel: $('presetCancel'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
   open: $('open'), openCount: $('openCount'), save: $('save'), pick: $('pick'), photoStrip: $('photoStrip'),
   photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
@@ -45,8 +84,7 @@ const state = {
   look: LOOKS[0],
   group: LOOKS[0].group,
   strength: 1,
-  userEv: 0,
-  userTemp: 0,
+  ...USER_ZERO,
   grain: 0,
   grainSize: 0,
   halation: 0,
@@ -55,7 +93,7 @@ const state = {
   frame: 'none',
   stamp: false,
   date: '',
-  tool: 'strength',
+  editGroup: 'light',
   compare: false,
 };
 applyLookDefaults();
@@ -92,6 +130,7 @@ const viewport = new Viewport(els.stage, {
   onSettle: scheduleSharp,
 });
 
+let presets = loadPresets();
 buildLooks();
 buildTools();
 buildFrames();
@@ -104,27 +143,18 @@ function params(look = state.look, overrides = {}) {
 
 // Engine numbers for a set of edits.
 function editParams(e, seed, overrides = {}) {
-  return {
-    ...e.look,
-    strength: e.strength,
-    userEv: e.userEv,
-    userTemp: e.userTemp,
-    grain: e.grain,
-    grainSize: e.grainSize,
-    halation: e.halation,
-    vignette: e.vignette,
-    seed,
-    ...overrides,
-  };
+  const p = { ...e.look, seed };
+  for (const k of PRESET_KEYS) p[k] = e[k] ?? USER_ZERO[k] ?? 0;
+  return { ...p, ...overrides };
 }
 
 function editsOf(src) {
-  return Object.fromEntries(EDIT_KEYS.map((k) => [k, src[k]]));
+  return Object.fromEntries(EDIT_KEYS.map((k) => [k, src[k] ?? USER_ZERO[k]]));
 }
 
 // No film look, frame or stamp: the photo as it came.
 function originalEdits() {
-  return { look: ORIGINAL, strength: 1, userEv: 0, userTemp: 0, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
+  return { look: ORIGINAL, strength: 1, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
 }
 
 // The starting edits before any photo is open: the photo as it came.
@@ -138,7 +168,7 @@ function saveEdits() {
 
 function useEdits(e) {
   Object.assign(state, editsOf(e));
-  state.group = state.look.group;
+  if (state.group !== 'mine') state.group = state.look.group; // stay on Presets if open
 }
 
 function applyLookDefaults() {
@@ -148,7 +178,7 @@ function applyLookDefaults() {
 // ---------- building the controls ----------
 
 function buildLooks() {
-  for (const g of GROUPS) {
+  for (const g of LOOK_GROUPS) {
     const b = document.createElement('button');
     b.textContent = g.name;
     b.dataset.group = g.id;
@@ -160,15 +190,16 @@ function buildLooks() {
     });
     els.groups.append(b);
   }
+  buildLookTiles();
+}
+
+// The row of looks: film stocks, styles, then the Save tile and saved presets.
+function buildLookTiles() {
   els.looks.innerHTML = '';
   for (const look of LOOKS) {
-    const b = document.createElement('button');
-    b.className = 'look';
-    b.setAttribute('role', 'option');
+    const b = tile(look.short || look.name, look.group);
     b.dataset.id = look.id;
-    b.dataset.group = look.group;
     b.title = look.name;
-    b.innerHTML = `<canvas width="160" height="160"></canvas><span>${look.short || look.name}</span>`;
     b.addEventListener('click', () => {
       state.look = look;
       applyLookDefaults();
@@ -177,31 +208,109 @@ function buildLooks() {
     });
     els.looks.append(b);
   }
+  const add = tile('Save', 'mine');
+  add.classList.add('add');
+  const icon = document.createElement('div');
+  icon.className = 'add-icon';
+  icon.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  add.querySelector('canvas').replaceWith(icon);
+  add.setAttribute('aria-label', 'Save these settings as a preset');
+  add.addEventListener('click', savePreset);
+  els.looks.append(add);
+  for (const pr of presets) {
+    const b = tile(pr.name, 'mine');
+    b.dataset.preset = pr.id;
+    b.title = pr.name;
+    b.addEventListener('click', () => {
+      // The tap that ends a hold opens the menu, not the preset.
+      if (b.dataset.held) {
+        delete b.dataset.held;
+        return;
+      }
+      usePreset(pr);
+    });
+    onHold(b, () => {
+      b.dataset.held = '1';
+      openPresetMenu(pr);
+    });
+    els.looks.append(b);
+  }
 }
 
+function tile(name, group) {
+  const b = document.createElement('button');
+  b.className = 'look';
+  b.type = 'button';
+  b.setAttribute('role', 'option');
+  b.dataset.group = group;
+  b.innerHTML = '<canvas width="160" height="160"></canvas><span></span>';
+  b.querySelector('span').textContent = name;
+  return b;
+}
+
+// Calls fn once a finger has rested on el for half a second.
+function onHold(el, fn) {
+  let timer = 0;
+  let start = null;
+  el.addEventListener('pointerdown', (e) => {
+    start = { x: e.clientX, y: e.clientY };
+    timer = setTimeout(fn, 500);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) clearTimeout(timer);
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) el.addEventListener(ev, () => clearTimeout(timer));
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+
 function buildTools() {
-  for (const t of TOOLS) {
+  for (const g of EDIT_GROUPS) {
     const b = document.createElement('button');
-    b.textContent = t.label;
-    b.dataset.key = t.key;
+    b.textContent = g.name;
+    b.dataset.group = g.id;
+    b.setAttribute('role', 'tab');
     b.addEventListener('click', () => {
-      state.tool = t.key;
+      state.editGroup = g.id;
+      els.sliders.scrollTop = 0;
       syncControls();
     });
-    els.tools.append(b);
+    els.editGroups.append(b);
   }
-  const reset = document.createElement('button');
-  reset.textContent = 'Reset';
-  reset.className = 'reset';
-  reset.addEventListener('click', () => {
-    state.strength = 1;
-    state.userEv = 0;
-    state.userTemp = 0;
-    applyLookDefaults();
-    syncControls();
-    requestRender();
-  });
-  els.tools.append(reset);
+  for (const g of EDIT_GROUPS) {
+    for (const t of g.tools) {
+      const row = document.createElement('div');
+      row.className = 'srow';
+      row.dataset.key = t.key;
+      row.dataset.group = g.id;
+      row.innerHTML = `<div class="shead"><span></span><button class="sreset" type="button">${RESET_ICON}</button><output></output></div>
+        <input type="range" min="${t.min}" max="${t.max}" step="${t.step}">`;
+      row.querySelector('span').textContent = t.label;
+      const input = row.querySelector('input');
+      input.setAttribute('aria-label', t.label);
+      input.addEventListener('input', () => {
+        state[t.key] = Number(input.value);
+        syncSlider(row, t);
+        requestRender();
+      });
+      const reset = () => {
+        state[t.key] = defaultFor(t.key);
+        syncSlider(row, t);
+        requestRender();
+      };
+      const resetBtn = row.querySelector('.sreset');
+      resetBtn.setAttribute('aria-label', `Reset ${t.label}`);
+      resetBtn.addEventListener('click', reset);
+      // Double-tap the name or value to reset, as in Lightroom.
+      let last = 0;
+      row.querySelector('.shead').addEventListener('click', (e) => {
+        if (e.target.closest('.sreset')) return;
+        if (e.timeStamp - last < 350) reset();
+        last = e.timeStamp;
+      });
+      els.sliders.append(row);
+    }
+  }
 }
 
 function buildFrames() {
@@ -219,45 +328,166 @@ function buildFrames() {
 }
 
 // Starting value of a setting: the look's own for grain, size, halation and
-// vignette; full strength; no exposure or warmth change.
+// vignette; full strength; 0 for the rest.
 function defaultFor(key) {
   if (LOOK_DEFAULTS.includes(key)) return state.look[key];
   return key === 'strength' ? 1 : 0;
 }
 
-function syncResetOne() {
-  const changed = Math.abs(state[state.tool] - defaultFor(state.tool)) > 1e-6;
-  els.resetOne.classList.toggle('shown', changed);
-  els.resetOne.tabIndex = changed ? 0 : -1;
-  els.resetOne.setAttribute('aria-hidden', String(!changed));
+
+// Shows a slider's value, its reset button once changed, and a bright line
+// from its starting point (0, or the left end) to the thumb.
+function syncSlider(row, t) {
+  const v = state[t.key];
+  const input = row.querySelector('input');
+  if (Number(input.value) !== v) input.value = v;
+  row.querySelector('output').textContent = t.fmt(v);
+  row.classList.toggle('changed', Math.abs(v - defaultFor(t.key)) > 1e-6);
+  const at = (x) => ((x - t.min) / (t.max - t.min)) * 100;
+  const from = at(t.min < 0 ? 0 : t.min);
+  input.style.setProperty('--a', `${Math.min(from, at(v))}%`);
+  input.style.setProperty('--b', `${Math.max(from, at(v))}%`);
 }
 
 function syncControls() {
   for (const b of els.groups.children) {
     b.setAttribute('aria-selected', String(b.dataset.group === state.group));
   }
+  const match = presets.find(matchesState)?.id;
   for (const b of els.looks.children) {
-    b.setAttribute('aria-selected', String(b.dataset.id === state.look.id));
+    const on = b.dataset.preset ? b.dataset.preset === match : !!b.dataset.id && b.dataset.id === state.look.id;
+    b.setAttribute('aria-selected', String(on));
     b.hidden = b.dataset.group !== state.group;
   }
-  els.about.textContent = state.look.about;
-  for (const b of els.tools.querySelectorAll('[data-key]')) {
-    b.setAttribute('aria-pressed', String(b.dataset.key === state.tool));
+  if (state.group === 'mine') {
+    els.about.textContent = presets.length ? 'Hold a preset to rename or delete it' : 'Save your look and edits to reuse';
+  } else {
+    els.about.textContent = state.look.about;
+  }
+  els.strengthRow.hidden = state.look.id === 'none' || state.group === 'mine';
+  syncSlider(els.strengthRow, STRENGTH);
+  for (const b of els.editGroups.children) {
+    b.setAttribute('aria-selected', String(b.dataset.group === state.editGroup));
+  }
+  for (const row of els.sliders.children) {
+    row.hidden = row.dataset.group !== state.editGroup;
+    syncSlider(row, TOOLS.find((t) => t.key === row.dataset.key));
   }
   for (const b of els.frames.children) {
     b.setAttribute('aria-pressed', String(b.dataset.id === state.frame));
   }
-  const t = TOOLS.find((x) => x.key === state.tool);
-  els.slider.min = t.min;
-  els.slider.max = t.max;
-  els.slider.step = t.step;
-  els.slider.value = state[t.key];
-  els.slider.setAttribute('aria-label', t.label);
-  els.sliderValue.textContent = t.fmt(state[t.key]);
-  syncResetOne();
   els.stampOn.checked = state.stamp;
   els.stampDate.value = state.date;
   els.stampDate.disabled = !state.stamp;
+}
+
+// ---------- custom presets (kept on this phone) ----------
+
+function loadPresets() {
+  try {
+    const list = JSON.parse(localStorage.getItem(PRESETS_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((p) => p && p.id && p.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+function storePresets() {
+  try {
+    localStorage.setItem(PRESETS_KEY, JSON.stringify(presets));
+  } catch {
+    showError("Couldn't keep presets on this phone (storage is full or turned off).");
+  }
+}
+
+function presetOf(src, name, id = `p${Date.now().toString(36)}`) {
+  const pr = { id, name, look: src.look.id };
+  for (const k of PRESET_KEYS) pr[k] = src[k] ?? USER_ZERO[k] ?? 0;
+  return pr;
+}
+
+// A preset's look and edits, filling anything it lacks with the defaults.
+function presetEdits(pr) {
+  const look = LOOKS.find((l) => l.id === pr.look) || ORIGINAL;
+  const e = { look };
+  for (const k of PRESET_KEYS) {
+    e[k] = pr[k] ?? (LOOK_DEFAULTS.includes(k) ? look[k] : k === 'strength' ? 1 : 0);
+  }
+  return e;
+}
+
+function matchesState(pr) {
+  if (pr.look !== state.look.id) return false;
+  return PRESET_KEYS.every((k) => Math.abs((pr[k] ?? 0) - state[k]) < 1e-6);
+}
+
+function savePreset() {
+  const name = (prompt('Name this preset', `Preset ${presets.length + 1}`) || '').trim().slice(0, 40);
+  if (!name) return;
+  const pr = presetOf(state, name);
+  presets.push(pr);
+  storePresets();
+  refreshPresets();
+  undoFn = () => {
+    presets = presets.filter((x) => x !== pr);
+    storePresets();
+    refreshPresets();
+  };
+  showToast(`Saved "${name}"`);
+}
+
+function usePreset(pr) {
+  Object.assign(state, presetEdits(pr));
+  syncControls();
+  requestRender();
+}
+
+let menuPreset = null;
+
+function openPresetMenu(pr) {
+  menuPreset = pr;
+  els.presetMenuTitle.textContent = pr.name;
+  els.presetMenu.hidden = false;
+}
+
+function presetMenuAction(action) {
+  const pr = menuPreset;
+  els.presetMenu.hidden = true;
+  menuPreset = null;
+  const i = presets.indexOf(pr);
+  if (!pr || i < 0 || !action) return;
+  if (action === 'rename') {
+    const name = (prompt('Rename preset', pr.name) || '').trim().slice(0, 40);
+    if (!name) return;
+    presets[i] = { ...pr, name };
+  } else if (action === 'update') {
+    presets[i] = presetOf(state, pr.name, pr.id);
+    undoFn = () => {
+      const j = presets.findIndex((x) => x.id === pr.id);
+      if (j >= 0) presets[j] = pr;
+      storePresets();
+      refreshPresets();
+    };
+    showToast(`"${pr.name}" now has these settings`);
+  } else if (action === 'delete') {
+    presets.splice(i, 1);
+    undoFn = () => {
+      presets.splice(Math.min(i, presets.length), 0, pr);
+      storePresets();
+      refreshPresets();
+    };
+    showToast(`Deleted "${pr.name}"`);
+  }
+  storePresets();
+  refreshPresets();
+}
+
+function refreshPresets() {
+  const scroll = els.looks.scrollLeft;
+  buildLookTiles();
+  syncControls();
+  if (preview) renderThumbs();
+  els.looks.scrollLeft = scroll;
 }
 
 function wire() {
@@ -288,18 +518,30 @@ function wire() {
   els.reviewCancel.addEventListener('click', closeReview);
   els.reviewUse.addEventListener('click', useStaged);
 
-  els.slider.addEventListener('input', () => {
-    const t = TOOLS.find((x) => x.key === state.tool);
-    state[t.key] = Number(els.slider.value);
-    els.sliderValue.textContent = t.fmt(state[t.key]);
-    syncResetOne();
+  els.strength.addEventListener('input', () => {
+    state.strength = Number(els.strength.value);
+    syncSlider(els.strengthRow, STRENGTH);
     requestRender();
   });
-  // Puts just the selected setting back to its starting value.
-  els.resetOne.addEventListener('click', () => {
-    state[state.tool] = defaultFor(state.tool);
+  let lastStrengthTap = 0;
+  els.strengthRow.querySelector('.shead').addEventListener('click', (e) => {
+    if (e.timeStamp - lastStrengthTap < 350) {
+      state.strength = 1;
+      syncSlider(els.strengthRow, STRENGTH);
+      requestRender();
+    }
+    lastStrengthTap = e.timeStamp;
+  });
+  // Puts every Edit slider back to its starting value; the look stays.
+  els.resetEdits.addEventListener('click', () => {
+    saveEdits();
+    const p = currentPhoto();
+    if (p) undoFn = restoreEdits([p]);
+    Object.assign(state, USER_ZERO);
+    applyLookDefaults();
     syncControls();
     requestRender();
+    if (p) showToast('Edits reset');
   });
 
   for (const tab of document.querySelectorAll('.tabs button')) {
@@ -307,10 +549,15 @@ function wire() {
       for (const t of document.querySelectorAll('.tabs button')) {
         t.setAttribute('aria-selected', String(t === tab));
       }
-      $('panel-adjust').hidden = tab.dataset.tab !== 'adjust';
-      $('panel-frame').hidden = tab.dataset.tab !== 'frame';
+      for (const id of ['looks', 'edit', 'frame']) $(`panel-${id}`).hidden = tab.dataset.tab !== id;
     });
   }
+
+  els.presetRename.addEventListener('click', () => presetMenuAction('rename'));
+  els.presetUpdate.addEventListener('click', () => presetMenuAction('update'));
+  els.presetDelete.addEventListener('click', () => presetMenuAction('delete'));
+  els.presetCancel.addEventListener('click', () => presetMenuAction(null));
+
 
   els.stampOn.addEventListener('change', () => {
     state.stamp = els.stampOn.checked;
@@ -766,13 +1013,19 @@ function renderThumbs() {
   const tw = Math.max(size, Math.round(preview.width * s));
   const th = Math.max(size, Math.round(preview.height * s));
   for (const b of els.looks.children) {
-    const look = LOOKS.find((l) => l.id === b.dataset.id);
-    engine.render(
-      params(look, { strength: 1, userEv: 0, userTemp: 0, grain: look.grain, grainSize: look.grainSize, halation: look.halation, vignette: look.vignette }),
-      tw,
-      th,
-    );
-    const ctx = b.querySelector('canvas').getContext('2d');
+    const canvasEl = b.querySelector('canvas');
+    if (!canvasEl) continue;
+    let p;
+    if (b.dataset.preset) {
+      const pr = presets.find((x) => x.id === b.dataset.preset);
+      if (!pr) continue;
+      p = editParams(presetEdits(pr), state.seed);
+    } else {
+      const look = LOOKS.find((l) => l.id === b.dataset.id);
+      p = params(look, { strength: 1, ...USER_ZERO, grain: look.grain, grainSize: look.grainSize, halation: look.halation, vignette: look.vignette });
+    }
+    engine.render(p, tw, th);
+    const ctx = canvasEl.getContext('2d');
     ctx.drawImage(engine.canvas, (tw - size) / 2, (th - size) / 2, size, size, 0, 0, size, size);
   }
 }
@@ -790,8 +1043,7 @@ function setCompare(on) {
 // Everything that changes the developed photo; a full-size render made for
 // zooming is reused only while this stays the same.
 function renderKey() {
-  return JSON.stringify([currentId, state.look.id, state.strength, state.userEv, state.userTemp, state.grain,
-    state.grainSize, state.halation, state.vignette, state.seed, state.frame, state.stamp, state.date]);
+  return JSON.stringify([currentId, state.seed, state.date, ...EDIT_KEYS.map((k) => (k === 'look' ? state.look.id : state[k]))]);
 }
 
 // The scale (of the full photo) a save would use, so zooming never shows

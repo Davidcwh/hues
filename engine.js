@@ -1,4 +1,5 @@
-// WebGL2 image pipeline: halation mask -> blur -> grade + vignette + grain.
+// WebGL2 image pipeline: halation mask and local brightness -> blur ->
+// look grade -> the user's own edits -> vignette + grain.
 
 const VS = `#version 300 es
 out vec2 vUv;
@@ -18,7 +19,9 @@ vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 `;
 
-// Finds bright areas of the source; output is a single-channel mask.
+// Red: bright areas of the source, for halation. Green: its brightness,
+// which the blur turns into the local average used by Clarity, Highlights
+// and Shadows.
 const FS_EXTRACT = COMMON + `
 uniform sampler2D uSrc;
 uniform float uLod;
@@ -28,7 +31,7 @@ void main() {
   vec3 lin = toLin(c) * exp2(uEv);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
-  outColor = vec4(m, m, m, 1.0);
+  outColor = vec4(m, min(l, 1.0), 0.0, 1.0);
 }`;
 
 // Separable 9-tap gaussian (5 bilinear fetches).
@@ -57,6 +60,8 @@ uniform float uContrast, uShoulder, uFade, uWhite, uSat, uGreenMute;
 uniform vec3 uShadowTint, uMidTint, uHighTint;
 uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
+// The user's edits (Edit tab), each -1..1 except fade and sharpen (0..1).
+uniform float uUserCon, uHi, uSh, uWh, uBl, uVib, uUserSat, uClar, uUserFade, uSharp, uSharpR;
 
 vec3 rolloff(vec3 x, float s) {
   vec3 over = max(x - s, 0.0);
@@ -105,8 +110,10 @@ void main() {
   if (uMono > 0.5) g = vec3(dot(g, uMonoW));
   // Halation: red glow that spills from highlights into their surroundings.
   // Subtract the highlight itself so large bright areas (sky) stay clean.
-  float blurred = texture(uHalo, vUv).r;
-  float here = smoothstep(0.72, 1.0, luma(toSrgb(min(lin * exp2(uEv + uUserEv), vec3(4.0)))));
+  vec2 haloTex = texture(uHalo, vUv).rg;
+  float blurred = haloTex.r;
+  float bright = luma(toSrgb(min(lin * exp2(uEv + uUserEv), vec3(4.0))));
+  float here = smoothstep(0.72, 1.0, bright);
   float halo = max(blurred - here, 0.0) + blurred * 0.08;
   g += vec3(1.0, 0.24, 0.08) * halo * uHal * 1.4;
 
@@ -128,6 +135,42 @@ void main() {
   d = uFade + d * (uWhite - uFade);
 
   vec3 c = mix(base, d, uStrength);
+
+  // ---- the user's edits, on top of the look ----
+  // Sharpen: unsharp mask on brightness, a fixed fraction of the photo wide.
+  if (uSharp > 0.0) {
+    vec2 o = uSharpR / uRes;
+    vec3 around = (texture(uSrc, vUv + vec2(o.x, 0.0)).rgb + texture(uSrc, vUv - vec2(o.x, 0.0)).rgb
+      + texture(uSrc, vUv + vec2(0.0, o.y)).rgb + texture(uSrc, vUv - vec2(0.0, o.y)).rgb) * 0.25;
+    c += (luma(src) - luma(around)) * uSharp * 2.0;
+  }
+
+  // Tone works on brightness and keeps colour: whites, blacks, then
+  // highlights and shadows judged by the local average (so a dark shirt in a
+  // bright room isn't lifted with the shadows), clarity, contrast.
+  float m = min(haloTex.g, 1.0);
+  float L = luma(c);
+  float T = L;
+  T += uWh * 0.16 * smoothstep(0.55, 1.0, L);
+  T += uBl * 0.14 * (1.0 - smoothstep(0.0, 0.4, L));
+  float wH = smoothstep(0.4, 0.92, m);
+  float wS = 1.0 - smoothstep(0.06, 0.6, m);
+  T += uHi * 0.45 * wH * (uHi > 0.0 ? 1.0 - T : T);
+  T += uSh * 0.32 * wS * (uSh > 0.0 ? 1.0 - T : T);
+  T += uClar * 0.45 * (min(bright, 1.0) - m) * (0.25 + 3.0 * T * (1.0 - T));
+  T = clamp(T, 0.0, 1.2);
+  T = uUserCon >= 0.0 ? sCurve(vec3(min(T, 1.0)), uUserCon * 0.9).x + max(T - 1.0, 0.0)
+                      : mix(T, 0.5 + (T - 0.5) * 0.45, -uUserCon);
+  T = max(T, 0.0);
+  c = mix(c + (T - L), c * (T / max(L, 1e-4)), smoothstep(0.0, 0.08, L));
+
+  // Colour: vibrance raises dull colours more than strong ones.
+  float L2 = luma(c);
+  float chroma = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+  float vib = uVib * (uVib > 0.0 ? 1.0 - smoothstep(0.0, 0.5, chroma) : 1.0);
+  c = mix(vec3(L2), c, max(0.0, 1.0 + uUserSat + vib * 0.7));
+  // Fade: lifts the blacks, like a matte print.
+  c += uUserFade * 0.22 * (1.0 - smoothstep(vec3(0.0), vec3(0.8), c));
 
   float aspect = uRes.x / uRes.y;
   vec2 q = (vUv - 0.5) * vec2(aspect, 1.0);
@@ -308,7 +351,7 @@ export class Engine {
     gl.uniform1f(u.uEv, p.ev);
     gl.uniform1f(u.uUserEv, p.userEv);
     gl.uniform3fv(u.uWb, wbGains(p.temp, p.tint));
-    gl.uniform3fv(u.uUserWb, wbGains(p.userTemp, 0));
+    gl.uniform3fv(u.uUserWb, wbGains(p.userTemp, p.userTint ?? 0));
     gl.uniformMatrix3fv(u.uMix, true, p.mixer);
     gl.uniform1f(u.uMono, p.mono ? 1 : 0);
     gl.uniform3fv(u.uMonoW, p.monoWeights);
@@ -327,6 +370,19 @@ export class Engine {
     gl.uniform1f(u.uGrain, p.grain);
     gl.uniform1f(u.uGrainSize, p.grainSize);
     gl.uniform1ui(u.uSeed, p.seed >>> 0);
+    gl.uniform1f(u.uUserCon, p.userContrast ?? 0);
+    gl.uniform1f(u.uHi, p.highlights ?? 0);
+    gl.uniform1f(u.uSh, p.shadows ?? 0);
+    gl.uniform1f(u.uWh, p.whites ?? 0);
+    gl.uniform1f(u.uBl, p.blacks ?? 0);
+    gl.uniform1f(u.uVib, p.vibrance ?? 0);
+    gl.uniform1f(u.uUserSat, p.userSat ?? 0);
+    gl.uniform1f(u.uClar, p.clarity ?? 0);
+    gl.uniform1f(u.uUserFade, p.userFade ?? 0);
+    gl.uniform1f(u.uSharp, p.sharpen ?? 0);
+    // About 1/1500 of the short side, at least a pixel, so it looks alike
+    // in the preview and the saved photo.
+    gl.uniform1f(u.uSharpR, Math.max(1, Math.min(w, h) / 1500));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { w, h };
   }
