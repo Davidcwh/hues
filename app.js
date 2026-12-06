@@ -54,6 +54,12 @@ const PRESET_KEYS = ['strength', ...USER_KEYS, ...LOOK_DEFAULTS];
 const EDIT_KEYS = ['look', ...PRESET_KEYS, 'frame', 'stamp'];
 const ORIGINAL = LOOKS.find((l) => l.id === 'none');
 const LOOK_GROUPS = [...GROUPS, { id: 'mine', name: 'Presets' }];
+const EDIT_ICONS = {
+  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  color: '<path d="M10 4.5a2 2 0 0 1 4 0v9.3a4 4 0 1 1-4 0z"/><path d="M12 10v6"/>',
+  effects: '<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><ellipse cx="12" cy="12" rx="5.5" ry="4.5"/>',
+  detail: '<path d="M12 4l8 15H4z"/>',
+};
 const PRESETS_KEY = 'hues.presets.v1';
 const STRENGTH = { key: 'strength', min: 0, max: 1, fmt: pct };
 const RESET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -267,7 +273,8 @@ function onHold(el, fn) {
 function buildTools() {
   for (const g of EDIT_GROUPS) {
     const b = document.createElement('button');
-    b.textContent = g.name;
+    b.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${EDIT_ICONS[g.id]}</svg><span></span>`;
+    b.querySelector('span').textContent = g.name;
     b.dataset.group = g.id;
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => {
@@ -364,7 +371,8 @@ function syncControls() {
   } else {
     els.about.textContent = state.look.about;
   }
-  els.strengthRow.hidden = state.look.id === 'none' || state.group === 'mine';
+  // Hidden but still taking its space, so the photo doesn't move.
+  els.strengthRow.classList.toggle('off', state.look.id === 'none' || state.group === 'mine');
   syncSlider(els.strengthRow, STRENGTH);
   for (const b of els.editGroups.children) {
     b.setAttribute('aria-selected', String(b.dataset.group === state.editGroup));
