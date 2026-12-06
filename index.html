@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Hues</title>
+  <meta name="description" content="Film looks for your photos. Runs on your phone; photos are never uploaded.">
+  <meta name="theme-color" content="#14110f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Hues">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <h1>Hues</h1>
+    <div class="actions">
+      <button id="open" class="ghost" hidden>Open</button>
+      <button id="save" class="primary" hidden>Save</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="stage">
+      <canvas id="view" aria-label="Photo preview" hidden></canvas>
+      <div id="empty">
+        <button id="pick" class="primary big">Choose a photo</button>
+        <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
+      </div>
+      <div id="hint" hidden>Hold the photo to compare</div>
+    </div>
+
+    <div id="controls" hidden>
+      <div id="looks" class="strip" role="listbox" aria-label="Looks"></div>
+
+      <nav class="tabs" role="tablist">
+        <button role="tab" data-tab="adjust" aria-selected="true">Adjust</button>
+        <button role="tab" data-tab="frame" aria-selected="false">Frame</button>
+      </nav>
+
+      <section id="panel-adjust" class="panel">
+        <div id="tools" class="chips"></div>
+        <div class="slider-row">
+          <input id="slider" type="range" min="0" max="1" step="0.01" aria-label="Amount">
+          <output id="sliderValue"></output>
+        </div>
+      </section>
+
+      <section id="panel-frame" class="panel" hidden>
+        <div id="frames" class="chips"></div>
+        <div class="stamp-row">
+          <label class="switch">
+            <input id="stampOn" type="checkbox">
+            <span>Date stamp</span>
+          </label>
+          <input id="stampDate" type="date" aria-label="Stamp date">
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <input id="file" type="file" accept="image/*" hidden>
+
+  <div id="sheet" hidden>
+    <div class="sheet-inner">
+      <img id="result" alt="Finished photo">
+      <p class="note">Long-press the photo and tap <b>Save to Photos</b>, or use the button.</p>
+      <div class="sheet-actions">
+        <button id="share" class="primary">Save or share</button>
+        <button id="done" class="ghost">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="busy" hidden>
+    <div class="spinner"></div>
+    <p id="busyText">Working…</p>
+  </div>
+
+  <div id="error" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

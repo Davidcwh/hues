@@ -1,0 +1,30 @@
+# Hues
+
+A small web app that gives phone photos a film look. Everything runs in the browser on your device; photos are never uploaded.
+
+**Open it:** https://davidcwh.github.io/hues/ (on iPhone: Share → Add to Home Screen, so it opens like an app and works offline).
+
+## What it does
+
+- **Looks:** Warm Film, Slide, Tungsten, Mono, Disposable, Low Light, Film Grade, Faded 80s.
+- **Adjust:** strength, exposure, warmth, grain, grain size, halation (the red glow round highlights), vignette.
+- **Frames:** Instant (instant-camera border) and Print (thin white border).
+- **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
+- **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result.
+
+## How it works
+
+Plain HTML, CSS and JavaScript, no build step and no dependencies.
+
+- `engine.js`: the WebGL2 pipeline. One pass finds highlights for halation, two blur passes spread them, and a final pass grades colour (exposure, white balance, tone curve, split toning, saturation, fade), then adds vignette and grain.
+- `looks.js`: the looks, as plain numbers.
+- `frame.js`: frames and the date stamp, drawn on a 2D canvas.
+- `app.js`: the interface, loading photos, reading the photo date, saving.
+- `sw.js`: keeps the app working offline.
+
+Grain and halation are sized relative to the photo, so the preview and the full-size export match.
+
+## Limits
+
+- Saved copies lose the original date and location (the browser strips them), so they show as new photos in the Photos app.
+- iOS Safari caps a canvas at about 16.7 million pixels, so 48 MP photos are saved at about 16 MP.
