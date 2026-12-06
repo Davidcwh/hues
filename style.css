@@ -158,6 +158,22 @@ main {
   min-height: 52px;
 }
 .slider-row output { width: 44px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; }
+.slider-row { gap: 8px; padding-right: 8px; }
+/* Keeps its space when hidden, so the slider doesn't jump when it appears. */
+.reset-one {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  visibility: hidden;
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.reset-one.shown { visibility: visible; opacity: 1; }
 
 input[type="range"] {
   flex: 1;

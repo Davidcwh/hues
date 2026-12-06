@@ -20,7 +20,7 @@ const $ = (id) => document.getElementById(id);
 const els = {
   view: $('view'), stage: $('stage'), empty: $('empty'), hint: $('hint'),
   controls: $('controls'), looks: $('looks'), tools: $('tools'),
-  slider: $('slider'), sliderValue: $('sliderValue'), frames: $('frames'),
+  slider: $('slider'), sliderValue: $('sliderValue'), resetOne: $('resetOne'), frames: $('frames'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
   open: $('open'), save: $('save'), pick: $('pick'), sheet: $('sheet'),
   result: $('result'), share: $('share'), done: $('done'),
@@ -141,6 +141,20 @@ function buildFrames() {
   }
 }
 
+// Starting value of a setting: the look's own for grain, size, halation and
+// vignette; full strength; no exposure or warmth change.
+function defaultFor(key) {
+  if (LOOK_DEFAULTS.includes(key)) return state.look[key];
+  return key === 'strength' ? 1 : 0;
+}
+
+function syncResetOne() {
+  const changed = Math.abs(state[state.tool] - defaultFor(state.tool)) > 1e-6;
+  els.resetOne.classList.toggle('shown', changed);
+  els.resetOne.tabIndex = changed ? 0 : -1;
+  els.resetOne.setAttribute('aria-hidden', String(!changed));
+}
+
 function syncControls() {
   for (const b of els.looks.children) {
     b.setAttribute('aria-selected', String(b.dataset.id === state.look.id));
@@ -158,6 +172,7 @@ function syncControls() {
   els.slider.value = state[t.key];
   els.slider.setAttribute('aria-label', t.label);
   els.sliderValue.textContent = t.fmt(state[t.key]);
+  syncResetOne();
   els.stampOn.checked = state.stamp;
   els.stampDate.value = state.date;
   els.stampDate.disabled = !state.stamp;
@@ -176,12 +191,12 @@ function wire() {
     const t = TOOLS.find((x) => x.key === state.tool);
     state[t.key] = Number(els.slider.value);
     els.sliderValue.textContent = t.fmt(state[t.key]);
+    syncResetOne();
     requestRender();
   });
-  // Double-tap the value to reset just this slider.
-  els.sliderValue.addEventListener('dblclick', () => {
-    const k = state.tool;
-    state[k] = LOOK_DEFAULTS.includes(k) ? state.look[k] : k === 'strength' ? 1 : 0;
+  // Puts just the selected setting back to its starting value.
+  els.resetOne.addEventListener('click', () => {
+    state[state.tool] = defaultFor(state.tool);
     syncControls();
     requestRender();
   });
