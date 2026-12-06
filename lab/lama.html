@@ -97,11 +97,39 @@ const peakMB = () => Math.max(0, ...mems.map((m) => m.buffer.byteLength)) / 1e6;
   }
 }
 
+// Records the biggest GPU buffer the runtime asks for, and the limits it asks the GPU for.
+const gpuLog = { biggest: 0, biggestUsage: 0, failed: [], asked: null, live: 0, peak: 0 };
+const sizes = new WeakMap();
+if (globalThis.GPUDevice) {
+  const create = GPUDevice.prototype.createBuffer;
+  GPUDevice.prototype.createBuffer = function (d) {
+    if (d.size > gpuLog.biggest) { gpuLog.biggest = d.size; gpuLog.biggestUsage = d.usage; }
+    if (d.size > this.limits.maxBufferSize && gpuLog.failed.length < 5) gpuLog.failed.push(d.size);
+    const b = create.call(this, d);
+    sizes.set(b, d.size);
+    gpuLog.live += d.size;
+    gpuLog.peak = Math.max(gpuLog.peak, gpuLog.live);
+    return b;
+  };
+  const destroy = GPUBuffer.prototype.destroy;
+  GPUBuffer.prototype.destroy = function () {
+    if (sizes.has(this)) { gpuLog.live -= sizes.get(this); sizes.delete(this); }
+    return destroy.call(this);
+  };
+  const req = GPUAdapter.prototype.requestDevice;
+  GPUAdapter.prototype.requestDevice = function (d) { gpuLog.asked = d?.requiredLimits || null; return req.call(this, d); };
+}
+const MB = (b) => `${(b / 1048576).toFixed(0)} MB`;
+
 // Session settings, changeable from the address for testing: ?qdq=1&arena=0&pattern=0&opt=basic
 // The weights stay compressed by default: unpacking them up front (qdq=1) grows the runtime's
 // memory to about 700 MB, which closes the tab on an iPhone; compressed it stays near 120 MB.
 function sessionOptions(ep) {
-  const o = { executionProviders: [ep] };
+  // ?cache=lazyRelease|simple|bucket: how the runtime keeps GPU buffers for reuse. Its default,
+  // bucket, rounds buffers up and keeps them: about 740 MB of GPU memory, more than an iPhone
+  // allows. lazyRelease peaks near 345 MB at the same speed. (disabled breaks the runtime.)
+  const cache = params.get('cache') || 'lazyRelease';
+  const o = { executionProviders: [ep === 'webgpu' ? { name: 'webgpu', storageBufferCacheMode: cache } : ep] };
   if (params.get('qdq') === '1') o.extra = { session: { disable_quant_qdq: '1' } };
   if (params.get('arena') === '0') o.enableCpuMemArena = false;
   if (params.get('pattern') === '0') o.enableMemPattern = false;
@@ -203,6 +231,13 @@ function showResult(out, scene) {
   return bad;
 }
 
+function gpuRows() {
+  row('GPU: most memory in use', `${MB(gpuLog.peak)} (now ${MB(gpuLog.live)})`);
+  row('GPU: biggest buffer asked for', gpuLog.biggest ? `${MB(gpuLog.biggest)} (usage ${gpuLog.biggestUsage})` : 'none');
+  if (gpuLog.failed.length) row('GPU: buffers over the limit', gpuLog.failed.map(MB).join(', '));
+  if (gpuLog.asked) row('GPU: limits asked for', Object.entries(gpuLog.asked).filter(([k]) => /Size$/.test(k)).map(([k, v]) => `${k} ${MB(v)}`).join(', ') || 'none');
+}
+
 async function run(ep) {
   for (const b of document.querySelectorAll('button')) b.disabled = true;
   try {
@@ -216,6 +251,8 @@ async function run(ep) {
       if (!adapter) throw new Error('WebGPU found no GPU');
       const info = adapter.info || {};
       row('GPU', [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'unnamed');
+      const L = adapter.limits;
+      row('GPU limits', `buffer ${MB(L.maxBufferSize)}, storage binding ${MB(L.maxStorageBufferBindingSize)}`);
     }
     await loadOrt();
     const buf = await getModel();
@@ -247,13 +284,16 @@ async function run(ep) {
     const rest = times.slice(1).sort((a, b) => a - b);
     row(`${name}: next removals (middle of ${rest.length})`, sec(rest[Math.floor(rest.length / 2)]));
     row(`${name}: runtime memory after removals`, `${peakMB().toFixed(0)} MB`);
+    if (ep === 'webgpu') gpuRows();
     const bad = showResult(out, scene);
     if (bad) row(`${name}: broken pixels`, String(bad));
     await session.release();
     setStatus(`Done (${name}). Check the result picture, then tap Copy results.`);
   } catch (e) {
-    setStatus(`Stopped: ${e.message || e}`);
-    row('Error', String(e.message || e).slice(0, 200));
+    setStatus(`Stopped: ${String(e.message || e).slice(0, 120)}`);
+    if (ep === 'webgpu') gpuRows();
+    // The useful part of the runtime's errors is at the end.
+    row('Error', String(e.message || e).replace(/\/mnt\/\S+\/onnxruntime\//, '').slice(0, 900));
   } finally {
     for (const b of document.querySelectorAll('button')) b.disabled = false;
   }
