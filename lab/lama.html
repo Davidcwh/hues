@@ -49,6 +49,7 @@
   </section>
   <button id="lama" type="button">LaMa on the GPU</button>
   <button id="migan" class="ghost" type="button">MI-GAN on the GPU (lighter)</button>
+  <button id="gpuCheck" class="ghost" type="button">GPU memory check</button>
   <button id="lamaCpu" class="ghost" type="button">LaMa on the CPU (slow)</button>
   <div id="status">Not started.</div>
   <div class="bar"><div id="fill"></div></div>
@@ -325,6 +326,52 @@ async function run(key, ep) {
   }
 }
 
+// Fills GPU memory 64 MB at a time (up to 2 GB) to find how much a tab may use.
+// Each step is saved first, so if the tab is closed the record says where.
+async function gpuCheck() {
+  for (const b of document.querySelectorAll('button')) b.disabled = true;
+  log.done = false;
+  const STEP = 64 * 1048576, MAX = 32;
+  const bufs = [];
+  try {
+    if (!navigator.gpu) throw new Error('WebGPU isn\'t available in this browser');
+    const adapter = await navigator.gpu.requestAdapter();
+    const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize: adapter.limits.maxBufferSize } });
+    let lost = null;
+    device.lost.then((i) => (lost = i.message || i.reason || 'lost'));
+    const data = new Uint8Array(STEP);
+    for (let i = 0; i < data.length; i += 4096) data[i] = i & 255;
+    let held = 0;
+    for (let i = 1; i <= MAX; i++) {
+      setStatus(`GPU check: asking for ${MB(i * STEP)}…`);
+      setFill(i / MAX);
+      device.pushErrorScope('out-of-memory');
+      const b = device.createBuffer({ size: STEP, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(b, 0, data); // makes the memory real, not just reserved
+      await device.queue.onSubmittedWorkDone();
+      const err = await device.popErrorScope();
+      if (err || lost) { row('GPU check', `refused at ${MB(i * STEP)}: ${err?.message || lost}`); b.destroy(); break; }
+      bufs.push(b);
+      held = i * STEP;
+      log.gpuPeak = held;
+      save();
+    }
+    row('GPU check: held at once', MB(held));
+    for (const b of bufs) b.destroy();
+    device.destroy();
+    setStatus('Done (GPU check). Tap Copy results.');
+  } catch (e) {
+    for (const b of bufs) b.destroy();
+    setStatus(`Stopped: ${String(e.message || e).slice(0, 120)}`);
+    row('Error', String(e.message || e).slice(0, 400));
+  } finally {
+    log.done = true;
+    save();
+    for (const b of document.querySelectorAll('button')) b.disabled = false;
+  }
+}
+
+$('gpuCheck').addEventListener('click', gpuCheck);
 $('lama').addEventListener('click', () => run('lama', 'webgpu'));
 $('migan').addEventListener('click', () => run('migan', 'webgpu'));
 $('lamaCpu').addEventListener('click', () => run('lama', 'wasm'));
