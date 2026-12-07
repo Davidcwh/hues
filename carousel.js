@@ -18,6 +18,8 @@ const BORDER = 0.018; // of a slide's height
 const SNAP_PX = 8;
 const MIN_W = 0.12; // the smallest photo, in slide heights
 const PAD = 16; // px of background either side of the strip
+const EDGE = 48; // px: dragging a photo this close to a side scrolls the strip
+const EDGE_SPEED = 10; // px per frame at the very edge
 const COLOURS = ['#ffffff', '#f3ece3', '#111111'];
 
 export function defaultCount(n) {
@@ -589,10 +591,9 @@ export class CarouselEditor {
       this.vel = 0.8 * ((this.last.x - ev.clientX) / dt) + 0.2 * this.vel;
       this.last = { x: ev.clientX, t: ev.timeStamp };
     } else if (this.mode === 'drag') {
-      it.x = this.start.it.x + (ev.clientX - this.start.cx) / this.u;
-      it.y = this.start.it.y + (ev.clientY - this.start.cy) / this.u;
-      this.snapMove(it);
-      place(it.el, it, this.u);
+      this.finger = { x: ev.clientX, y: ev.clientY };
+      this.dragTo();
+      this.edgeScroll();
     } else if (this.mode === 'corner') {
       this.cornerTo(it, this.at(ev));
       place(it.el, it, this.u);
@@ -606,6 +607,38 @@ export class CarouselEditor {
       it.y = m.y - (s0.m.y - s0.it.y) * k;
       place(it.el, it, this.u);
     }
+  }
+
+  // Puts the dragged photo under the finger, counting any scroll since the
+  // drag began (the strip may have moved under a still finger).
+  dragTo() {
+    const it = this.sel;
+    const s = this.start;
+    it.x = s.it.x + (this.finger.x - s.cx + this.scroll - s.scroll) / this.u;
+    it.y = s.it.y + (this.finger.y - s.cy) / this.u;
+    this.snapMove(it);
+    place(it.el, it, this.u);
+  }
+
+  // While a photo is dragged near a side of the stage, the strip scrolls that
+  // way (faster closer to the edge) and the photo goes along.
+  edgeScroll() {
+    const r = this.els.stage.getBoundingClientRect();
+    const x = this.finger.x;
+    const d = x < r.left + EDGE ? x - (r.left + EDGE) : x > r.right - EDGE ? x - (r.right - EDGE) : 0;
+    this.edgeV = (clamp(d / EDGE, -1, 1)) * EDGE_SPEED;
+    if (!this.edgeV || this.edgeLoop) return;
+    const step = () => {
+      if (this.mode !== 'drag' || !this.edgeV) {
+        this.edgeLoop = 0;
+        return;
+      }
+      const before = this.scroll;
+      this.setScroll(this.scroll + this.edgeV);
+      if (this.scroll !== before) this.dragTo();
+      this.edgeLoop = requestAnimationFrame(step);
+    };
+    this.edgeLoop = requestAnimationFrame(step);
   }
 
   up(ev) {
