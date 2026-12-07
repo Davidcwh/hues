@@ -205,9 +205,30 @@ buildCrop();
 buildFrames();
 wire();
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-  navigator.serviceWorker.addEventListener('controllerchange', isolate);
+  // A page that already had a worker gets a new one only when Hues is updated.
+  const updating = !!navigator.serviceWorker.controller;
+  const reg = navigator.serviceWorker.register('sw.js').catch(() => null);
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (updating) offerReload();
+    else isolate();
+  });
+  // A Home Screen app is usually resumed rather than reopened, so look for
+  // an update whenever it comes back to the screen.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'visible') (await reg)?.update().catch(() => {});
+  });
   isolate();
+}
+
+// A new version is ready: offer to reload (which closes open photos).
+function offerReload() {
+  const bar = $('update');
+  bar.hidden = false;
+  $('updateLater').onclick = () => (bar.hidden = true);
+  $('updateReload').onclick = () => {
+    if (photos.length && !confirm('Reloading closes your open photos. Reload now?')) return;
+    location.reload();
+  };
 }
 
 // Remove runs faster on several CPU cores, which needs cross-origin isolation.

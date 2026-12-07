@@ -661,3 +661,23 @@ button.danger { color: #ff8a73; }
 .car-dots { display: flex; gap: 5px; }
 .car-dots span { width: 6px; height: 6px; border-radius: 50%; background: #555; }
 .car-dots span.on { background: var(--accent); }
+
+/* A new version is ready. */
+#update {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(env(safe-area-inset-top) + 8px);
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #2b241e;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px 6px 6px 14px;
+  font-size: 14px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+}
+#update span { flex: 1; }
+#update button { padding: 8px 14px; }

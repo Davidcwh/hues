@@ -36,7 +36,7 @@ Plain HTML, CSS and JavaScript, no build step. The only third-party code is ONNX
 - `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare, and painting for Remove).
 - `remove.js`: Remove. It crops a square round the painted area, scales it to 512 × 512, has LaMa fill the painted part, and blends the result back with a soft edge. Removals are kept as patches, so they show in the preview and at full size.
 - `models/`: the LaMa model (see its README). `vendor/ort-1.31.1/`: ONNX Runtime Web, CPU build.
-- `sw.js`: keeps the app working offline, keeps Remove's files after their first download, and turns on cross-origin isolation (GitHub Pages can't send those headers) so Remove can use several CPU cores.
+- `sw.js`: keeps the app working offline, keeps Remove's files after their first download, and turns on cross-origin isolation (GitHub Pages can't send those headers) so Remove can use several CPU cores. When Hues is updated, the open app shows a bar with Reload (it checks each time the app comes back to the screen).
 
 Grain and halation are sized relative to the photo, so the preview and the full-size export match.
 
