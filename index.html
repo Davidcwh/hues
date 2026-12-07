@@ -181,15 +181,24 @@
         <div id="carColours" class="car-colours" aria-label="Background"></div>
         <label class="switch"><input id="carBorder" type="checkbox"><span>Border</span></label>
       </div>
-      <div class="car-row">
+      <div id="carActsAll" class="car-row">
         <button id="carAdd" class="ghost" type="button">Add photos</button>
         <button id="carArrange" class="ghost" type="button">Re-arrange</button>
+        <button class="ghost" type="button" data-layers>Layers</button>
       </div>
-      <div class="car-row">
+      <div id="carActsSel" class="car-row" hidden>
+        <button id="carDone" class="ghost" type="button">Done</button>
         <button id="carEdit" class="ghost" type="button">Edit</button>
-        <button id="carFront" class="ghost" type="button">To front</button>
-        <button id="carRemove" class="ghost" type="button">Take out</button>
+        <button id="carRemove" class="ghost" type="button">Remove</button>
+        <button class="ghost" type="button" data-layers>Layers</button>
       </div>
+    </div>
+    <div id="carLayers" class="car-layers" hidden role="dialog" aria-label="Layers">
+      <div class="car-layers-head">
+        <div><strong>Layers</strong><span>Top is in front. Drag ≡ to move.</span></div>
+        <button id="carLayersDone" class="ghost" type="button">Done</button>
+      </div>
+      <div id="carLayerList" class="car-layer-list"></div>
     </div>
   </div>
 

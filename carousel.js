@@ -143,6 +143,7 @@ export class CarouselEditor {
   // Ends the carousel.
   end() {
     this.els.root.hidden = true;
+    this.els.layers.hidden = true;
     this.els.view.hidden = true;
     this.els.strip.innerHTML = '';
     this.pics = new Map();
@@ -207,16 +208,12 @@ export class CarouselEditor {
     });
     e.add.addEventListener('click', () => this.host.pick());
     e.edit.addEventListener('click', () => this.sel && this.host.edit(this.sel.id));
-    e.front.addEventListener('click', () => {
-      const i = this.lay.items.indexOf(this.sel);
-      if (i < 0) return;
-      this.lay.items.splice(i, 1);
-      this.lay.items.push(this.sel);
-      this.render();
-    });
+    e.done.addEventListener('click', () => this.select(null));
     e.remove.addEventListener('click', () => {
-      if (this.sel) this.takeOut([this.sel], 'Photo taken out');
+      if (this.sel) this.takeOut([this.sel], 'Photo removed from the carousel');
     });
+    for (const b of e.root.querySelectorAll('[data-layers]')) b.addEventListener('click', () => this.showLayers(true));
+    e.layersDone.addEventListener('click', () => this.showLayers(false));
     e.arrange.addEventListener('click', () => {
       this.lay.items = autoLayout(this.all, this.lay.count, this.lay.ratio);
       this.sel = null;
@@ -262,6 +259,27 @@ export class CarouselEditor {
       back();
       this.lay = lay;
       this.all = all;
+      this.sel = null;
+      this.layoutStrip();
+    });
+  }
+
+  // Adds a slide at the end, shows it with a short glow, and says so (Undo).
+  addSlide() {
+    const lay = this.snapshot();
+    const n = this.lay.count + 1;
+    this.setCount(n);
+    this.setScroll(this.scroll + this.lay.ratio * this.u);
+    const { ratio } = this.lay;
+    const g = document.createElement('div');
+    g.className = 'cflash';
+    g.style.left = `${(n - 1) * ratio * this.u}px`;
+    g.style.width = `${ratio * this.u}px`;
+    g.addEventListener('animationend', () => g.remove());
+    this.els.strip.append(g);
+    this.host.toast(`Slide ${n} added`, () => {
+      this.lay = lay;
+      this.sel = null;
       this.layoutStrip();
     });
   }
@@ -298,7 +316,9 @@ export class CarouselEditor {
       });
       e.colours.append(b);
     }
-    e.edit.disabled = e.front.disabled = e.remove.disabled = !this.sel;
+    // Photo actions replace the carousel's while a photo is selected.
+    e.actsAll.hidden = !!this.sel;
+    e.actsSel.hidden = !this.sel;
   }
 
   setCount(n) {
@@ -395,7 +415,98 @@ export class CarouselEditor {
     add.style.left = `${sw}px`;
     add.style.width = `${ratio * u}px`;
     add.style.height = `${u}px`;
+    this.renderLayers();
     this.select(this.sel);
+  }
+
+  // ---------- layers ----------
+
+  showLayers(on) {
+    this.els.layers.hidden = !on;
+    if (on) this.renderLayers();
+  }
+
+  // One row per photo, front first: a thumbnail, the slides it's on and a
+  // handle. Tap a row to select the photo; drag the handle to move it.
+  renderLayers() {
+    const list = this.els.layerList;
+    if (this.els.layers.hidden) return;
+    list.innerHTML = '';
+    const { ratio } = this.lay;
+    const rows = this.lay.items.slice().reverse();
+    rows.forEach((it, i) => {
+      const r = document.createElement('div');
+      r.className = 'lrow';
+      r.classList.toggle('on', it === this.sel);
+      const t = document.createElement('canvas');
+      t.width = t.height = 88;
+      const pic = this.pics.get(it.id);
+      if (pic) {
+        const s = Math.min(pic.width, pic.height);
+        t.getContext('2d').drawImage(pic, (pic.width - s) / 2, (pic.height - s) / 2, s, s, 0, 0, 88, 88);
+      }
+      const a = clamp(Math.floor(it.x / ratio), 0, this.lay.count - 1) + 1;
+      const b = clamp(Math.floor((it.x + it.w - 0.001) / ratio), 0, this.lay.count - 1) + 1;
+      const label = document.createElement('span');
+      label.textContent = (a === b ? `Slide ${a}` : `Slides ${a}–${b}`) + (i === 0 ? ' · front' : i === rows.length - 1 ? ' · back' : '');
+      const h = document.createElement('div');
+      h.className = 'lhandle';
+      h.setAttribute('aria-label', 'Drag to move');
+      h.textContent = '≡';
+      r.append(t, label, h);
+      r.addEventListener('click', (ev) => {
+        if (ev.target === h) return;
+        this.select(it);
+        this.reveal(it);
+        this.renderLayers();
+      });
+      h.addEventListener('pointerdown', (ev) => this.dragRow(ev, r, i, rows));
+      list.append(r);
+    });
+  }
+
+  // Drags a layer row up or down; on release the photo takes its new place.
+  dragRow(ev, row, from, rows) {
+    ev.preventDefault();
+    const h = ev.currentTarget;
+    h.setPointerCapture(ev.pointerId);
+    const all = [...this.els.layerList.children];
+    const step = row.offsetHeight + 6;
+    const y0 = ev.clientY;
+    let to = from;
+    row.classList.add('lift');
+    const move = (e) => {
+      const dy = e.clientY - y0;
+      to = clamp(from + Math.round(dy / step), 0, rows.length - 1);
+      row.style.transform = `translateY(${dy}px)`;
+      all.forEach((x, j) => {
+        if (x === row) return;
+        const shift = j > from && j <= to ? -step : j < from && j >= to ? step : 0;
+        x.style.transform = shift ? `translateY(${shift}px)` : '';
+      });
+    };
+    const up = () => {
+      h.removeEventListener('pointermove', move);
+      h.removeEventListener('pointerup', up);
+      h.removeEventListener('pointercancel', up);
+      if (to !== from) {
+        const order = rows.slice();
+        const [it] = order.splice(from, 1);
+        order.splice(to, 0, it);
+        this.lay.items = order.reverse();
+        this.render();
+      } else this.renderLayers();
+    };
+    h.addEventListener('pointermove', move);
+    h.addEventListener('pointerup', up);
+    h.addEventListener('pointercancel', up);
+  }
+
+  // Scrolls the strip so a photo is in view.
+  reveal(it) {
+    const sw = this.els.stage.clientWidth;
+    const mid = (it.x + it.w / 2) * this.u + PAD;
+    this.setScroll(mid - sw / 2);
   }
 
   guide(kind) {
@@ -410,6 +521,7 @@ export class CarouselEditor {
     this.sel = it;
     for (const x of this.lay.items) x.el?.classList.toggle('on', x === it);
     this.syncPanel();
+    for (const [i, r] of [...this.els.layerList.children].entries()) r.classList.toggle('on', this.lay.items[this.lay.items.length - 1 - i] === it);
   }
 
   // ---------- touch ----------
@@ -505,10 +617,8 @@ export class CarouselEditor {
   tap(target) {
     const del = target?.closest?.('[data-del]');
     if (del) this.deleteSlide(Number(del.dataset.del));
-    else if (target?.closest?.('.cadd')) {
-      this.setCount(this.lay.count + 1);
-      this.setScroll(this.scroll + this.lay.ratio * this.u);
-    } else this.select(null);
+    else if (target?.closest?.('.cadd')) this.addSlide();
+    else this.select(null);
   }
 
   // Keeps sliding a little after a flick.
