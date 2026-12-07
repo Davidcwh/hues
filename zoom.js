@@ -1,8 +1,8 @@
 // Touch gestures on the photo: pinch to zoom, drag to move around while
 // zoomed, double-tap to zoom in or back out, and hold (at normal size) to see
 // the original. It only tracks where the photo sits; app.js draws it.
-// While painting is on (the Remove tool), one finger paints instead and two
-// fingers still pinch and move the photo.
+// While painting is on (the Remove tool, the crop box), one finger paints
+// instead and two fingers still pinch and move the photo, unless locked.
 
 const DOUBLE_TAP_MS = 300;
 const TAP_SLOP = 10; // px a finger may move and still count as a tap
@@ -12,7 +12,8 @@ export class Viewport {
   // base(): the photo's box inside the stage at normal size, {x, y, w, h} in CSS px.
   // maxZoom(): the largest useful zoom for the current photo.
   // paint: { active(), start(p), move(p), end(), cancel() }, p in stage CSS px.
-  constructor(stage, { base, maxZoom, onChange, onHold, onSettle, paint }) {
+  // locked(): true while zooming, panning and hold-to-compare are off.
+  constructor(stage, { base, maxZoom, onChange, onHold, onSettle, paint, locked }) {
     this.stage = stage;
     this.base = base;
     this.maxZoom = maxZoom;
@@ -20,6 +21,7 @@ export class Viewport {
     this.onHold = onHold;
     this.onSettle = onSettle;
     this.paint = paint;
+    this.locked = locked || (() => false);
     this.painting = false;
     this.z = 1;
     this.ox = 0;
@@ -112,6 +114,12 @@ export class Viewport {
       this.painting = true;
       this.down = null;
       this.paint.start(p);
+    } else if (this.locked()) {
+      // A second finger only ends the drag.
+      if (this.painting) {
+        this.painting = false;
+        this.paint.cancel();
+      }
     } else if (this.pts.size === 1) {
       this.down = { ...p, t: e.timeStamp, moved: false };
       if (this.zoomed) this.pan = { ...p };
@@ -164,6 +172,10 @@ export class Viewport {
       this.painting = false;
       if (e.type === 'pointerup') this.paint.end();
       else this.paint.cancel();
+      return;
+    }
+    if (this.locked()) {
+      if (!this.pts.size) this.down = null;
       return;
     }
     if (this.pts.size === 1) {

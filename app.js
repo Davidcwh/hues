@@ -3,6 +3,7 @@ import { LOOKS, GROUPS } from './looks.js';
 import { FRAMES, frameGeom, compose } from './frame.js';
 import { Viewport } from './zoom.js';
 import * as Remove from './remove.js';
+import * as Crop from './crop.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -87,7 +88,15 @@ const els = {
   busy: $('busy'), busyText: $('busyText'), error: $('error'),
   removePanel: $('removePanel'), removeNote: $('removeNote'), brushSize: $('brushSize'), brushValue: $('brushValue'),
   removeUndo: $('removeUndo'), removeClear: $('removeClear'), brushLayer: $('brushLayer'),
+  aspects: $('aspects'), cropRotate: $('cropRotate'), cropReset: $('cropReset'), cropSliders: $('cropSliders'), cropLayer: $('cropLayer'),
 };
+
+// The Crop tab's sliders; their values live in the photo's crop (crop.js).
+const CROP_TOOLS = [
+  { key: 'angle', label: 'Straighten', min: -45, max: 45, step: 0.1, fmt: (v) => `${signed(v.toFixed(1))}°` },
+  { key: 'pv', label: 'Vertical', ...both },
+  { key: 'ph', label: 'Horizontal', ...both },
+];
 
 // The edits of the photo on screen. Each photo keeps its own copy (photo.edits);
 // these are saved back to it before switching or saving.
@@ -116,9 +125,10 @@ let preview = null; // canvas, at most PREVIEW_MAX on its longest side
 let output = null; // { files, thumbs, url } of the last save
 let pending = false;
 
-let photos = []; // { id, file, thumb, date, seed, edits, failed, removals }
+let photos = []; // { id, file, thumb, date, seed, edits, failed, removals, crop }
 const FEATHER = 4; // px (of the 512 px patch) of soft edge around a removal
 let stroke = null; // the Remove stroke being painted: { pts, r, screen, t, moved }
+let cropDrag = null; // the crop box being moved or resized: { kind, p0, r }
 let removing = false; // true while the model works
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
@@ -143,12 +153,22 @@ const viewport = new Viewport(els.stage, {
   onChange: syncZoom,
   onHold: setCompare,
   onSettle: scheduleSharp,
-  paint: { active: removeActive, start: strokeStart, move: strokeMove, end: strokeEnd, cancel: strokeCancel },
+  // One finger paints a Remove stroke, or moves the crop box.
+  paint: {
+    active: () => removeActive() || cropActive(),
+    start: (p) => (state.tab === 'crop' ? cropDragStart(p) : strokeStart(p)),
+    move: (p) => (state.tab === 'crop' ? cropDragMove(p) : strokeMove(p)),
+    end: () => (state.tab === 'crop' ? cropDragEnd() : strokeEnd()),
+    cancel: () => (state.tab === 'crop' ? cropDragEnd() : strokeCancel()),
+  },
+  // No zooming while cropping: the whole photo shows, with the box on it.
+  locked: () => state.tab === 'crop',
 });
 
 let presets = loadPresets();
 buildLooks();
 buildTools();
+buildCrop();
 buildFrames();
 wire();
 if ('serviceWorker' in navigator) {
@@ -369,12 +389,11 @@ function defaultFor(key) {
 
 // Shows a slider's value, its reset button once changed, and a bright line
 // from its starting point (0, or the left end) to the thumb.
-function syncSlider(row, t) {
-  const v = state[t.key];
+function syncSlider(row, t, v = state[t.key], start = defaultFor(t.key)) {
   const input = row.querySelector('input');
   if (Number(input.value) !== v) input.value = v;
   row.querySelector('output').textContent = t.fmt(v);
-  row.classList.toggle('changed', Math.abs(v - defaultFor(t.key)) > 1e-6);
+  row.classList.toggle('changed', Math.abs(v - start) > 1e-6);
   const at = (x) => ((x - t.min) / (t.max - t.min)) * 100;
   const from = at(t.min < 0 ? 0 : t.min);
   input.style.setProperty('--a', `${Math.min(from, at(v))}%`);
@@ -418,6 +437,7 @@ function syncControls() {
   els.stampOn.checked = state.stamp;
   els.stampDate.value = state.date;
   els.stampDate.disabled = !state.stamp;
+  syncCrop();
 }
 
 // ---------- custom presets (kept on this phone) ----------
@@ -591,9 +611,18 @@ function wire() {
       for (const t of document.querySelectorAll('.tabs button')) {
         t.setAttribute('aria-selected', String(t === tab));
       }
-      for (const id of ['looks', 'edit', 'frame']) $(`panel-${id}`).hidden = tab.dataset.tab !== id;
+      for (const id of ['looks', 'edit', 'crop', 'frame']) $(`panel-${id}`).hidden = tab.dataset.tab !== id;
+      const was = state.tab;
       state.tab = tab.dataset.tab;
+      els.hint.hidden = true;
       syncRemove();
+      // The Crop tab shows the whole turned photo, unzoomed, with the box on it.
+      if ((was === 'crop') !== (state.tab === 'crop')) {
+        viewport.reset();
+        syncZoom();
+        if (state.tab !== 'crop') els.cropLayer.hidden = true;
+        requestRender();
+      }
     });
   }
 
@@ -601,6 +630,18 @@ function wire() {
   syncBrush();
   els.removeUndo.addEventListener('click', undoRemoval);
   els.removeClear.addEventListener('click', clearRemovals);
+  els.cropRotate.addEventListener('click', () => {
+    const c = cropOf();
+    setCrop({ ...c, rot: ((c.rot || 0) + 1) % 4, aspect: Crop.turnAspect(c.aspect), rect: null });
+  });
+  els.cropReset.addEventListener('click', () => {
+    const p = currentPhoto();
+    if (!p?.crop) return;
+    const was = p.crop;
+    setCropOf(p, null);
+    undoFn = () => setCropOf(p, was);
+    showToast('Crop reset');
+  });
 
   els.presetRename.addEventListener('click', () => presetMenuAction('rename'));
   els.presetUpdate.addEventListener('click', () => presetMenuAction('update'));
@@ -673,12 +714,15 @@ function resetPhoto() {
   saveEdits();
   const putBack = restoreEdits([p]);
   const removals = p.removals || [];
+  const crop = p.crop || null;
   undoFn = () => {
     putBack();
     setRemovals(p, removals);
+    setCropOf(p, crop);
   };
   setEditsOf(p, originalEdits());
   if (removals.length) setRemovals(p, []);
+  if (crop) setCropOf(p, null);
   showToast('Photo reset to the original');
 }
 
@@ -1029,41 +1073,46 @@ function renderPreview() {
   if (availW <= 0 || availH <= 0) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
 
+  // While cropping, the whole turned photo shows (no frame), with the box on
+  // it; otherwise the cropped photo in its frame.
+  const cropping = state.tab === 'crop';
+  const s = cropSolve();
+  const view = cropping ? s.box : s.rect;
+  const frame = cropping ? 'none' : state.frame;
+
   // Fit the framed photo into the stage.
-  const g0 = frameGeom(state.frame, preview.width, preview.height);
+  const g0 = frameGeom(frame, view.w, view.h);
   const fit = Math.min(availW / g0.outW, availH / g0.outH);
-  let iw = Math.round(preview.width * fit * dpr);
-  let ih = Math.round(preview.height * fit * dpr);
+  let iw = Math.round(view.w * fit * dpr);
+  let ih = Math.round(view.h * fit * dpr);
   const cap = Math.min(1, Math.sqrt(4_000_000 / (iw * ih)), engine.maxSize / Math.max(iw, ih));
   iw = Math.max(1, Math.round(iw * cap));
   ih = Math.max(1, Math.round(ih * cap));
 
-  let src = preview;
-  if (!state.compare || viewport.zoomed) {
-    const got = engine.render(params(), iw, ih);
-    iw = got.w;
-    ih = got.h;
-    src = engine.canvas;
-  }
-  const g = frameGeom(state.frame, iw, ih);
-  const view = els.view;
-  if (view.width !== g.outW || view.height !== g.outH) {
-    view.width = g.outW;
-    view.height = g.outH;
+  const plain = state.compare && !viewport.zoomed && !cropping;
+  const got = engine.render(params(state.look, { ...viewMap(s, view), outside: cropping, plain }), iw, ih);
+  iw = got.w;
+  ih = got.h;
+  const src = engine.canvas;
+  const g = frameGeom(frame, iw, ih);
+  const viewEl = els.view;
+  if (viewEl.width !== g.outW || viewEl.height !== g.outH) {
+    viewEl.width = g.outW;
+    viewEl.height = g.outH;
   }
   const scale = Math.min(availW / g.outW, availH / g.outH);
   const cssW = g.outW * scale;
   const cssH = g.outH * scale;
-  view.style.width = `${cssW}px`;
-  view.style.height = `${cssH}px`;
-  const ctx = view.getContext('2d');
-  ctx.clearRect(0, 0, view.width, view.height);
-  const plain = state.compare && !viewport.zoomed;
-  compose(ctx, src, g, iw, ih, state.frame, state.stamp && !plain ? state.date : null);
+  viewEl.style.width = `${cssW}px`;
+  viewEl.style.height = `${cssH}px`;
+  const ctx = viewEl.getContext('2d');
+  ctx.clearRect(0, 0, viewEl.width, viewEl.height);
+  compose(ctx, src, g, iw, ih, frame, state.stamp && !plain && !cropping ? state.date : null);
 
-  viewGeom = { g, iw, ih };
+  viewGeom = { g, iw, ih, view };
   viewBase = { x: (box.width - cssW) / 2, y: (box.height - cssH) / 2, w: cssW, h: cssH };
   viewport.clamp();
+  if (cropping) drawCropLayer();
   if (viewport.zoomed) {
     drawDetail();
     scheduleSharp();
@@ -1106,22 +1155,30 @@ function setCompare(on) {
 // Everything that changes the developed photo; a full-size render made for
 // zooming is reused only while this stays the same.
 function renderKey() {
-  return JSON.stringify([currentId, state.seed, state.date, currentPhoto()?.removals?.length || 0, ...EDIT_KEYS.map((k) => (k === 'look' ? state.look.id : state[k]))]);
+  const p = currentPhoto();
+  return JSON.stringify([currentId, state.seed, state.date, p?.removals?.length || 0, p?.crop || null, ...EDIT_KEYS.map((k) => (k === 'look' ? state.look.id : state[k]))]);
 }
 
 // The scale (of the full photo) a save would use, so zooming never shows
-// more detail than the saved photo has.
-function exportScale(w, h, frame = state.frame) {
-  const g0 = frameGeom(frame, w, h);
-  return Math.min(1, engine.maxSize / Math.max(w, h), Math.sqrt(EXPORT_MAX_PX / (g0.outW * g0.outH)));
+// more detail than the saved photo has. s: the photo's solved crop. Both the
+// framed result and the part of the photo it reads must fit iOS's canvas limit.
+function exportScale(s, frame = state.frame) {
+  const r = s.rect;
+  const b = Crop.sourceBox(s, r);
+  const g0 = frameGeom(frame, r.w, r.h);
+  return Math.min(
+    1,
+    engine.maxSize / Math.max(r.w, r.h, b.w, b.h),
+    Math.sqrt(EXPORT_MAX_PX / (g0.outW * g0.outH)),
+    Math.sqrt(EXPORT_MAX_PX / (b.w * b.h)),
+  );
 }
 
 function maxZoom() {
   if (!img) return 1;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
-  const fullW = frameGeom(state.frame, w, h).outW * exportScale(w, h);
+  const s = cropSolve();
+  const fullW = frameGeom(state.frame, s.rect.w, s.rect.h).outW * exportScale(s);
   return Math.min(10, Math.max(2, (fullW * 2) / (viewBase.w * dpr)));
 }
 
@@ -1170,7 +1227,14 @@ function paintDetail() {
   drawPart(ctx, src.out, r, dpr, W, H);
   if (state.compare && (img || preview)) {
     const k = r.w / src.out.width;
-    drawPart(ctx, img || preview, { x: r.x + src.g.x * k, y: r.y + src.g.y * k, w: src.iw * k, h: src.ih * k }, dpr, W, H);
+    const s = cropSolve();
+    // Uncropped, the full photo is sharpest; cropped, a plain render of what shows.
+    let orig = img || preview;
+    if (!s.none) {
+      engine.render(params(state.look, { ...viewMap(s, s.rect), plain: true }), viewGeom.iw, viewGeom.ih);
+      orig = engine.canvas;
+    }
+    drawPart(ctx, orig, { x: r.x + src.g.x * k, y: r.y + src.g.y * k, w: src.iw * k, h: src.ih * k }, dpr, W, H);
   }
 }
 
@@ -1200,10 +1264,9 @@ function scheduleSharp() {
 async function buildSharp() {
   if (!viewport.zoomed || !img || viewport.pts.size) return;
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
-  const w = img.naturalWidth;
-  const h = img.naturalHeight;
-  const cap = exportScale(w, h);
-  const need = Math.min(cap, ((viewport.rect.w * dpr) / frameGeom(state.frame, w, h).outW) * 1.25);
+  const s = cropSolve();
+  const cap = exportScale(s);
+  const need = Math.min(cap, ((viewport.rect.w * dpr) / frameGeom(state.frame, s.rect.w, s.rect.h).outW) * 1.25);
   const key = renderKey();
   if (sharp && sharp.key === key && sharp.s >= Math.min(need, cap) * 0.95) return;
   const token = loadToken;
@@ -1211,7 +1274,7 @@ async function buildSharp() {
   await nextFrame();
   try {
     if (token !== loadToken || key !== renderKey() || !viewport.zoomed) return;
-    const d = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals }, need);
+    const d = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals, crop: currentPhoto()?.crop }, need);
     dropSharp();
     sharp = { key, ...d };
   } catch {
@@ -1289,15 +1352,17 @@ function photoBox() {
   return { x: r.x + g.x * k, y: r.y + g.y * k, w: iw * k, h: ih * k };
 }
 
+// The full-size photo px under a point on screen, through the crop.
 function toPhoto(p) {
   const b = photoBox();
-  return { x: ((p.x - b.x) / b.w) * img.naturalWidth, y: ((p.y - b.y) / b.h) * img.naturalHeight };
+  const s = cropSolve();
+  return Crop.toSource(s, s.rect, (p.x - b.x) / b.w, (p.y - b.y) / b.h);
 }
 
 function strokeStart(p) {
   if (!photoBox()) return;
   const b = photoBox();
-  const r = (Number(els.brushSize.value) / 2) * (img.naturalWidth / b.w);
+  const r = (Number(els.brushSize.value) / 2) * (cropSolve().rect.w / b.w);
   stroke = { pts: [toPhoto(p)], r, screen: [p], t: performance.now(), moved: false };
   drawBrush();
 }
@@ -1487,28 +1552,237 @@ function clearRemovals() {
   showToast(list.length === 1 ? 'Removal cleared' : `${list.length} removals cleared`);
 }
 
+// ---------- crop ----------
+
+function cropOf(p = currentPhoto()) {
+  return p?.crop || Crop.NONE;
+}
+
+// The current photo's crop, solved for its full size.
+function cropSolve() {
+  return Crop.solve(currentPhoto()?.crop, img.naturalWidth, img.naturalHeight);
+}
+
+// Engine settings that show `view` (a rect on the crop plane) from the preview,
+// which holds the whole photo.
+function viewMap(s, view) {
+  return { geo: Crop.uvMap(s, view, { x: 0, y: 0, w: s.W, h: s.H }), span: view.w / s.W };
+}
+
+function cropActive() {
+  return state.tab === 'crop' && Boolean(img);
+}
+
+function buildCrop() {
+  for (const a of Crop.ASPECTS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = a.name;
+    b.dataset.id = a.id;
+    b.addEventListener('click', () => setCrop({ ...cropOf(), aspect: a.id, rect: null }));
+    els.aspects.append(b);
+  }
+  for (const t of CROP_TOOLS) {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.dataset.key = t.key;
+    row.innerHTML = `<div class="shead"><span></span><button class="sreset" type="button">${RESET_ICON}</button><output></output></div>
+      <input type="range" min="${t.min}" max="${t.max}" step="${t.step}">`;
+    row.querySelector('span').textContent = t.label;
+    const input = row.querySelector('input');
+    input.setAttribute('aria-label', t.label);
+    // Turning or tilting the photo puts the box back to the largest that fits.
+    const set = (v) => setCrop({ ...cropOf(), [t.key]: v, rect: null });
+    input.addEventListener('input', () => set(Number(input.value)));
+    const resetBtn = row.querySelector('.sreset');
+    resetBtn.setAttribute('aria-label', `Reset ${t.label}`);
+    resetBtn.addEventListener('click', () => set(0));
+    let last = 0;
+    row.querySelector('.shead').addEventListener('click', (e) => {
+      if (e.target.closest('.sreset')) return;
+      if (e.timeStamp - last < 350) set(0);
+      last = e.timeStamp;
+    });
+    els.cropSliders.append(row);
+  }
+}
+
+function syncCrop() {
+  const c = cropOf();
+  for (const b of els.aspects.children) b.setAttribute('aria-pressed', String(b.dataset.id === c.aspect));
+  for (const row of els.cropSliders.children) {
+    syncSlider(row, CROP_TOOLS.find((t) => t.key === row.dataset.key), c[row.dataset.key] || 0, 0);
+  }
+  els.cropReset.disabled = !currentPhoto()?.crop;
+}
+
+function setCrop(c) {
+  const p = currentPhoto();
+  if (p) setCropOf(p, c);
+}
+
+function setCropOf(p, c) {
+  p.crop = c && !Crop.isNone(c) ? c : null;
+  if (p.id !== currentId) return;
+  dropSharp();
+  syncCrop();
+  requestRender();
+}
+
+// Plane point under a point on screen, and back (while cropping).
+function planeAt(pt) {
+  const v = viewGeom.view;
+  return { x: v.x + ((pt.x - viewBase.x) / viewBase.w) * v.w, y: v.y + ((pt.y - viewBase.y) / viewBase.h) * v.h };
+}
+
+function screenAt(x, y) {
+  const v = viewGeom.view;
+  return { x: viewBase.x + ((x - v.x) / v.w) * viewBase.w, y: viewBase.y + ((y - v.y) / v.h) * viewBase.h };
+}
+
+// A drag starts on a corner (resize, the opposite corner stays put) or inside the box (move).
+function cropDragStart(pt) {
+  if (!viewGeom?.view) return;
+  const s = cropSolve();
+  const r = s.rect;
+  const corners = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]].map(([x, y]) => screenAt(x, y));
+  let kind = null;
+  let best = 34; // px: how near a corner a finger must land
+  corners.forEach((c, i) => {
+    const d = Math.hypot(c.x - pt.x, c.y - pt.y);
+    if (d < best) {
+      best = d;
+      kind = i;
+    }
+  });
+  if (kind === null && pt.x > corners[0].x && pt.x < corners[2].x && pt.y > corners[0].y && pt.y < corners[2].y) kind = 'move';
+  if (kind === null) return;
+  cropDrag = { kind, p0: planeAt(pt), r0: r, r };
+  drawCropLayer();
+}
+
+function cropDragMove(pt) {
+  if (!cropDrag) return;
+  const s = cropSolve();
+  const q = planeAt(pt);
+  const dx = q.x - cropDrag.p0.x;
+  const dy = q.y - cropDrag.p0.y;
+  const r0 = cropDrag.r0;
+  let want;
+  if (cropDrag.kind === 'move') {
+    want = { ...r0, x: r0.x + dx, y: r0.y + dy };
+  } else {
+    const i = cropDrag.kind;
+    const sx = i === 1 || i === 2 ? 1 : -1;
+    const sy = i === 2 || i === 3 ? 1 : -1;
+    const ox = sx > 0 ? r0.x : r0.x + r0.w; // the corner that stays put
+    const oy = sy > 0 ? r0.y : r0.y + r0.h;
+    const min = Math.max(s.box.w, s.box.h) * 0.06;
+    // The dragged corner follows the finger; size is measured from the fixed one.
+    let w = Math.max(min, sx * ((sx > 0 ? r0.x + r0.w : r0.x) + dx - ox));
+    let h = Math.max(min, sy * ((sy > 0 ? r0.y + r0.h : r0.y) + dy - oy));
+    if (s.locked) {
+      const d = (w + h * s.ratio) / 2;
+      w = d;
+      h = d / s.ratio;
+    }
+    want = { x: sx > 0 ? ox : ox - w, y: sy > 0 ? oy : oy - h, w, h };
+  }
+  // As far towards where the finger is as stays on the photo.
+  cropDrag.r = Crop.towards(s.quad, cropDrag.r, want);
+  const p = currentPhoto();
+  p.crop = { ...cropOf(p), rect: cropDrag.r };
+  drawCropLayer();
+}
+
+function cropDragEnd() {
+  if (!cropDrag) return;
+  cropDrag = null;
+  dropSharp();
+  syncCrop();
+  drawCropLayer();
+}
+
+// The box over the whole photo: dimmed outside, thirds while dragging, corner marks.
+function drawCropLayer() {
+  const c = els.cropLayer;
+  if (!cropActive() || !viewGeom?.view) {
+    c.hidden = true;
+    return;
+  }
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = els.stage.clientWidth;
+  const H = els.stage.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    c.style.width = `${W}px`;
+    c.style.height = `${H}px`;
+  }
+  c.hidden = false;
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const r = cropSolve().rect;
+  const a = screenAt(r.x, r.y);
+  const b = screenAt(r.x + r.w, r.y + r.h);
+  const w = b.x - a.x;
+  const h = b.y - a.y;
+  g.fillStyle = 'rgba(10, 8, 7, 0.62)';
+  g.beginPath();
+  g.rect(viewBase.x, viewBase.y, viewBase.w, viewBase.h);
+  g.rect(a.x, a.y, w, h);
+  g.fill('evenodd');
+  g.strokeStyle = cropDrag ? 'rgba(255, 255, 255, 0.5)' : 'rgba(255, 255, 255, 0.22)';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const f of [1 / 3, 2 / 3]) {
+    g.moveTo(a.x + w * f, a.y);
+    g.lineTo(a.x + w * f, b.y);
+    g.moveTo(a.x, a.y + h * f);
+    g.lineTo(b.x, a.y + h * f);
+  }
+  g.stroke();
+  g.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+  g.lineWidth = 1.5;
+  g.strokeRect(a.x, a.y, w, h);
+  g.lineWidth = 4;
+  g.lineCap = 'square';
+  const L = Math.min(20, w / 3, h / 3);
+  g.beginPath();
+  for (const [x, y, sx, sy] of [[a.x, a.y, 1, 1], [b.x, a.y, -1, 1], [b.x, b.y, -1, -1], [a.x, b.y, 1, -1]]) {
+    g.moveTo(x + sx * L, y);
+    g.lineTo(x, y);
+    g.lineTo(x, y + sy * L);
+  }
+  g.stroke();
+}
+
 // ---------- saving ----------
 
 // Develops image with the current settings at scale (of its full size), capped
 // at what iOS can hold. Leaves the engine on this photo: callers put the
 // preview back.
-function develop(image, { date, seed, edits = editsOf(state), removals = [] }, scale = 1) {
-  const w = image.naturalWidth;
-  const h = image.naturalHeight;
-  const s = Math.min(scale, exportScale(w, h, edits.frame));
-  let iw = Math.max(1, Math.round(w * s));
-  let ih = Math.max(1, Math.round(h * s));
-
-  let tmp = canvas(iw, ih);
+function develop(image, { date, seed, edits = editsOf(state), removals = [], crop = null }, scale = 1) {
+  const sv = Crop.solve(crop, image.naturalWidth, image.naturalHeight);
+  const r = sv.rect;
+  const s = Math.min(scale, exportScale(sv, edits.frame));
+  // Only the part of the photo under the crop is copied for the engine.
+  const b = Crop.sourceBox(sv, r);
+  const tw = Math.max(1, Math.round(b.w * s));
+  const th = Math.max(1, Math.round(b.h * s));
+  let tmp = canvas(tw, th);
   const tctx = tmp.getContext('2d');
   tctx.imageSmoothingQuality = 'high';
-  tctx.drawImage(image, 0, 0, iw, ih);
-  paintRemovals(tctx, removals, iw / w);
+  tctx.drawImage(image, b.x, b.y, b.w, b.h, 0, 0, tw, th);
+  paintRemovals(tctx, removals, tw / b.w, b.x, b.y);
   engine.setSource(tmp);
   tmp.width = tmp.height = 0;
   tmp = null;
 
-  const got = engine.render(editParams(edits, seed), iw, ih);
+  let iw = Math.max(1, Math.round(r.w * s));
+  let ih = Math.max(1, Math.round(r.h * s));
+  const got = engine.render(editParams(edits, seed, { geo: Crop.uvMap(sv, r, b), span: r.w / b.w }), iw, ih);
   iw = got.w;
   ih = got.h;
   const g = frameGeom(edits.frame, iw, ih);
@@ -1532,7 +1806,7 @@ async function exportImage() {
   setBusy('Developing at full size…');
   await nextFrame();
   try {
-    const { out } = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals });
+    const { out } = develop(img, { date: state.date, seed: state.seed, removals: currentPhoto()?.removals, crop: currentPhoto()?.crop });
     const blob = await toJpeg(out);
     out.width = out.height = 0;
     setOutput([new File([blob], fileName(state.date), { type: 'image/jpeg' })], null);
@@ -1559,7 +1833,7 @@ async function exportAll() {
       const im = isCurrent ? img : await decode(p.file);
       try {
         if (!p.date) p.date = await photoDate(p.file);
-        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits, removals: p.removals });
+        const { out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits, removals: p.removals, crop: p.crop });
         const blob = await toJpeg(out);
         const t = canvas(240, Math.max(1, Math.round((240 * out.height) / out.width)));
         t.getContext('2d').drawImage(out, 0, 0, t.width, t.height);

@@ -10,9 +10,10 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 - **Several photos at once:** pick up to 20 and they open straight away; the Photos button opens a screen to take out wrong picks or add more. Switch photos from the strip. Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and **×** closes all the photos and goes back to the start; each can be undone for a few seconds.
 - **Zoom:** pinch, drag and double-tap. When you stop moving, Hues redraws what you see from the full-size photo, so grain and detail show as they will be saved.
 - **Styles:** Disposable, Low Light, Film Grade, Faded 80s.
-- **Three tabs, like Lightroom:** **Looks** (Film, Styles and your Presets, plus the look's strength), **Edit** and **Frame**.
+- **Four tabs, like Lightroom:** **Looks** (Film, Styles and your Presets, plus the look's strength), **Edit**, **Crop** and **Frame**.
 - **Edit:** stacked sliders in four groups. Light: exposure, contrast, highlights, shadows, whites, blacks. Color: temperature, tint, vibrance, saturation. Effects: clarity, fade, vignette, grain, grain size, halation (the red glow round highlights). Detail: sharpen. Double-tap a slider's name to reset it; Reset edits puts them all back (the look stays).
 - **Remove:** in Edit → Remove, paint over something (a person, a sign, a stray object) and it's filled in from its surroundings by an AI model, on the phone, offline after the first use. The first stroke downloads the model (37 MB) and takes about 10 s to get ready; each removal then takes about 8 s on an iPhone. Undo last and Clear all take removals back; Reset photo clears them too.
+- **Crop:** shapes (Original, Free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16), Rotate a quarter turn, Straighten, and Vertical and Horizontal perspective. Drag the box's corners to resize it, or inside it to move it; it always stays on the photo, so turning never leaves blank corners. Each photo keeps its own crop; Reset photo clears it too.
 - **Presets:** save the current look and edits as your own preset (frame and date stamp aren't included). They're kept on this phone; hold one to rename it, update it with the current edits, or delete it.
 - **Frames:** Instant (instant-camera border) and Print (thin white border).
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
@@ -26,6 +27,7 @@ Plain HTML, CSS and JavaScript, no build step. The only third-party code is ONNX
 - `looks.js`: the film presets and styles, as plain numbers.
 - `frame.js`: frames and the date stamp, drawn on a 2D canvas.
 - `app.js`: the interface, choosing and reviewing photos, presets (in the browser's local storage), reading the photo date, zoomed rendering, saving.
+- `crop.js`: crop maths. A crop is a few numbers (quarter turns, straighten angle, perspective, a box); the engine reads the photo through them, so nothing is cut until saving, and only the part under the box is copied at full size.
 - `zoom.js`: the touch gestures (pinch, drag, double-tap, hold to compare, and painting for Remove).
 - `remove.js`: Remove. It crops a square round the painted area, scales it to 512 × 512, has LaMa fill the painted part, and blends the result back with a soft edge. Removals are kept as patches, so they show in the preview and at full size.
 - `models/`: the LaMa model (see its README). `vendor/ort-1.31.1/`: ONNX Runtime Web, CPU build.

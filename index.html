@@ -37,6 +37,7 @@
       <canvas id="view" aria-label="Photo preview" hidden></canvas>
       <canvas id="detail" aria-hidden="true" hidden></canvas>
       <canvas id="brushLayer" aria-hidden="true" hidden></canvas>
+      <canvas id="cropLayer" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big pick">Choose photos</button>
         <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
@@ -88,6 +89,15 @@
         </div>
       </section>
 
+      <section id="panel-crop" class="panel" hidden>
+        <div class="crop-head">
+          <div id="aspects" class="chips" aria-label="Shape"></div>
+          <button id="cropRotate" class="crop-btn" type="button" aria-label="Turn a quarter"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="9.5" width="11" height="11" rx="1"/><path d="M9 5.5h5a6 6 0 0 1 6 6v1"/><path d="M17.5 10l2.5 2.5 2.5-2.5"/></svg><span>Rotate</span></button>
+          <button id="cropReset" class="crop-btn" type="button" aria-label="Reset crop"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg><span>Reset</span></button>
+        </div>
+        <div id="cropSliders" class="sliders"></div>
+      </section>
+
       <section id="panel-frame" class="panel" hidden>
         <div id="frames" class="chips"></div>
         <div class="stamp-row">
@@ -101,6 +111,7 @@
       <nav class="tabs" role="tablist">
         <button role="tab" data-tab="looks" aria-selected="true"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="10" r="5.5"/><circle cx="15" cy="10" r="5.5"/><circle cx="12" cy="15" r="5.5"/></svg><span>Looks</span></button>
         <button role="tab" data-tab="edit" aria-selected="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Edit</span></button>
+        <button role="tab" data-tab="crop" aria-selected="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 2.5v15h15"/><path d="M2.5 6.5h15v15"/></svg><span>Crop</span></button>
         <button role="tab" data-tab="frame" aria-selected="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="1.5"/><rect x="7" y="7" width="10" height="10" rx="0.5"/></svg><span>Frame</span></button>
       </nav>
     </div>

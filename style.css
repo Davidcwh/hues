@@ -509,3 +509,21 @@ button.danger { color: #ff8a73; }
 }
 .srow.changed .sreset { visibility: visible; }
 .srow input[type="range"] { width: 100%; height: 30px; display: block; }
+
+/* Crop: shapes, Rotate and Reset on top, sliders below; the box on the photo. */
+#cropLayer { position: absolute; left: 0; top: 0; pointer-events: none; }
+.crop-head { display: flex; align-items: center; gap: 2px; padding: 4px 8px 2px 0; }
+.crop-head .chips { flex: 1; min-width: 0; padding-right: 4px; }
+.crop-btn {
+  flex: 0 0 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  font-size: 11px;
+  color: var(--muted);
+  border-radius: 10px;
+}
+#cropSliders .srow { padding-top: 0; }
+#cropSliders .srow input[type="range"] { height: 28px; }

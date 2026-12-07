@@ -19,15 +19,27 @@ vec3 toSrgb(vec3 c) { return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 `;
 
+// Crop: uGeo takes a point of the output (0..1, top-left origin) to the point
+// of the source texture to read.
+const GEO = `
+uniform mat3 uGeo;
+vec2 srcUv(vec2 uv) {
+  vec3 p = uGeo * vec3(uv.x, 1.0 - uv.y, 1.0);
+  vec2 t = p.xy / p.z;
+  return vec2(t.x, 1.0 - t.y);
+}
+`;
+const IDENTITY = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
 // Red: bright areas of the source, for halation. Green: its brightness,
 // which the blur turns into the local average used by Clarity, Highlights
 // and Shadows.
-const FS_EXTRACT = COMMON + `
+const FS_EXTRACT = COMMON + GEO + `
 uniform sampler2D uSrc;
 uniform float uLod;
 uniform float uEv;
 void main() {
-  vec3 c = textureLod(uSrc, vUv, uLod).rgb;
+  vec3 c = textureLod(uSrc, srcUv(vUv), uLod).rgb;
   vec3 lin = toLin(c) * exp2(uEv);
   float l = luma(toSrgb(min(lin, vec3(4.0))));
   float m = smoothstep(0.72, 1.0, l);
@@ -47,8 +59,9 @@ void main() {
   outColor = vec4(s, 1.0);
 }`;
 
-const FS_FINAL = COMMON + `
+const FS_FINAL = COMMON + GEO + `
 uniform sampler2D uSrc;
+uniform float uOutside, uPlain;
 uniform sampler2D uHalo;
 uniform vec2 uRes;
 uniform float uEv, uUserEv;
@@ -99,7 +112,18 @@ float grainN(vec2 x, uint c) {
 }
 
 void main() {
-  vec3 src = texture(uSrc, vUv).rgb;
+  vec2 sUv = srcUv(vUv);
+  vec3 src = texture(uSrc, sUv).rgb;
+  // While cropping, the corners outside the turned photo show as background.
+  if (uOutside > 0.5 && (any(lessThan(sUv, vec2(-0.0005))) || any(greaterThan(sUv, vec2(1.0005))))) {
+    outColor = vec4(0.078, 0.067, 0.059, 1.0);
+    return;
+  }
+  // Hold to compare: the photo as it came, but cropped.
+  if (uPlain > 0.5) {
+    outColor = vec4(src, 1.0);
+    return;
+  }
   vec3 lin = toLin(src);
 
   // Strength 0 shows the photo with only the user's exposure and warmth.
@@ -140,8 +164,8 @@ void main() {
   // Sharpen: unsharp mask on brightness, a fixed fraction of the photo wide.
   if (uSharp > 0.0) {
     vec2 o = uSharpR / uRes;
-    vec3 around = (texture(uSrc, vUv + vec2(o.x, 0.0)).rgb + texture(uSrc, vUv - vec2(o.x, 0.0)).rgb
-      + texture(uSrc, vUv + vec2(0.0, o.y)).rgb + texture(uSrc, vUv - vec2(0.0, o.y)).rgb) * 0.25;
+    vec3 around = (texture(uSrc, srcUv(vUv + vec2(o.x, 0.0))).rgb + texture(uSrc, srcUv(vUv - vec2(o.x, 0.0))).rgb
+      + texture(uSrc, srcUv(vUv + vec2(0.0, o.y))).rgb + texture(uSrc, srcUv(vUv - vec2(0.0, o.y))).rgb) * 0.25;
     c += (luma(src) - luma(around)) * uSharp * 2.0;
   }
 
@@ -290,7 +314,9 @@ export class Engine {
     this.srcH = source.height;
   }
 
-  // Renders into this.canvas at w x h. Returns the size actually drawn
+  // Renders into this.canvas at w x h. p.geo (crop) maps the output to the
+  // source, p.span is the share of the source's width it covers, p.outside
+  // shows blank corners, p.plain skips the grading. Returns the size actually drawn
   // (the browser may give a smaller drawing buffer than asked for).
   render(p, w, h) {
     const gl = this.gl;
@@ -314,7 +340,8 @@ export class Engine {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.src);
     gl.uniform1i(e.loc.uSrc, 0);
-    gl.uniform1f(e.loc.uLod, Math.max(0, Math.log2(this.srcW / hw)));
+    gl.uniformMatrix3fv(e.loc.uGeo, true, p.geo || IDENTITY);
+    gl.uniform1f(e.loc.uLod, Math.max(0, Math.log2((this.srcW * (p.span ?? 1)) / hw)));
     gl.uniform1f(e.loc.uEv, p.ev + p.userEv);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.halo[0].fb);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -348,6 +375,9 @@ export class Engine {
     gl.activeTexture(gl.TEXTURE0);
 
     gl.uniform2f(u.uRes, w, h);
+    gl.uniformMatrix3fv(u.uGeo, true, p.geo || IDENTITY);
+    gl.uniform1f(u.uOutside, p.outside ? 1 : 0);
+    gl.uniform1f(u.uPlain, p.plain ? 1 : 0);
     gl.uniform1f(u.uEv, p.ev);
     gl.uniform1f(u.uUserEv, p.userEv);
     gl.uniform3fv(u.uWb, wbGains(p.temp, p.tint));
