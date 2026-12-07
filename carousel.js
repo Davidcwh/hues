@@ -139,6 +139,7 @@ export class CarouselEditor {
 
   // Hidden while one of its photos is being edited.
   hide() {
+    this.showSheet(null);
     this.els.root.hidden = true;
   }
 
@@ -434,6 +435,8 @@ export class CarouselEditor {
   // Shows one sheet over the panel (Layers or Style), or none.
   showSheet(sheet) {
     for (const s of [this.els.layers, this.els.style]) s.hidden = s !== sheet;
+    // The Undo toast moves up to sit above the open sheet.
+    document.documentElement.style.setProperty('--sheet-h', `${sheet ? sheet.getBoundingClientRect().height : 0}px`);
     this.renderLayers();
   }
 
