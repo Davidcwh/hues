@@ -99,7 +99,7 @@ const els = {
   presetMenu: $('presetMenu'), presetMenuTitle: $('presetMenuTitle'), presetRename: $('presetRename'),
   presetUpdate: $('presetUpdate'), presetDelete: $('presetDelete'), presetCancel: $('presetCancel'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'), matchFile: $('matchFile'),
-  open: $('open'), openCount: $('openCount'), save: $('save'), carOpen: $('carOpen'), pick: $('pick'), photoStrip: $('photoStrip'),
+  open: $('open'), openCount: $('openCount'), save: $('save'), carBack: $('carBack'), pickCarousel: $('pickCarousel'), carFile: $('carFile'), pick: $('pick'), photoStrip: $('photoStrip'),
   photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
   review: $('review'), reviewTitle: $('reviewTitle'), reviewGrid: $('reviewGrid'),
   reviewAdd: $('reviewAdd'), reviewUse: $('reviewUse'), reviewCancel: $('reviewCancel'),
@@ -163,6 +163,7 @@ let curveDrag = null; // the curve point being dragged: { i, gone }
 let removing = false; // true while the model works
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
+let carMode = false; // the open photos make a carousel (started from the second home button)
 let nextId = 1;
 let loadToken = 0;
 
@@ -643,7 +644,16 @@ function wire() {
     staged = photos.slice();
     openReview();
   });
-  els.carOpen.addEventListener('click', () => carousel.open());
+  els.pickCarousel.addEventListener('click', () => els.carFile.click());
+  els.carFile.addEventListener('change', () => {
+    const files = [...els.carFile.files];
+    els.carFile.value = '';
+    if (files.length) carouselFiles(files);
+  });
+  els.carBack.addEventListener('click', () => {
+    saveEdits();
+    carousel.open();
+  });
   els.matchFile.addEventListener('change', async () => {
     const file = els.matchFile.files[0];
     els.matchFile.value = '';
@@ -891,9 +901,9 @@ function currentPhoto() {
 
 const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 
-function addFiles(files) {
+function addFiles(files, start) {
   saveEdits();
-  const start = currentPhoto()?.edits || defaultEdits();
+  start ||= currentPhoto()?.edits || defaultEdits();
   const have = new Set(staged.map((p) => fileKey(p.file)));
   let left = 0;
   for (const file of files) {
@@ -985,7 +995,7 @@ function clearPhotos() {
   dropSharp();
   viewport.reset();
   syncZoom();
-  for (const el of [els.view, els.controls, els.close, els.open, els.save, els.carOpen, els.hint, els.stageBusy, els.toast]) el.hidden = true;
+  for (const el of [els.view, els.controls, els.close, els.open, els.save, els.carBack, els.hint, els.stageBusy, els.toast]) el.hidden = true;
   els.empty.hidden = false;
   syncStrip();
 }
@@ -1082,7 +1092,7 @@ function syncStrip() {
     staged = photos.slice();
     els.file.click();
   });
-  els.photoStrip.append(add);
+  if (!carMode) els.photoStrip.append(add); // a carousel adds photos itself
   els.photoStrip.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
@@ -1129,7 +1139,7 @@ async function loadPhoto(id) {
     els.close.hidden = false;
     els.open.hidden = false;
     els.save.hidden = false;
-    els.carOpen.hidden = false;
+    syncCarMode();
     syncStrip();
     if (!loadPhoto.hinted) {
       loadPhoto.hinted = true;
@@ -2285,20 +2295,82 @@ function closeSheet() {
 
 // ---------- carousel ----------
 
+// A carousel is its own start (the second home button). Its photos are the
+// open photos, without the review step; Edit opens one in the editor, and
+// ‹ Carousel comes back.
 const CAROUSEL_WORK = 1200; // px, each photo's longest side while laying out
-const carouselFull = new Map(); // photo id -> width of its full-size output, px
+const carCache = new Map(); // photo id -> { key, canvas, fullW }: developed small, and its full-size width
 const carousel = new CarouselEditor(
   {
     root: $('carousel'), close: $('carClose'), previewBtn: $('carPreview'), save: $('carSave'),
-    stage: $('carStage'), strip: $('carStrip'), less: $('carLess'), more: $('carMore'), count: $('carCount'),
+    stage: $('carStage'), track: $('carTrack'), strip: $('carStrip'), addSlide: $('carAddSlide'), count: $('carCount'),
     shapes: $('carShapes'), colours: $('carColours'), border: $('carBorder'),
-    front: $('carFront'), remove: $('carRemove'), arrange: $('carArrange'),
+    add: $('carAdd'), arrange: $('carArrange'), edit: $('carEdit'), front: $('carFront'), remove: $('carRemove'),
     view: $('carView'), slides: $('carSlides'), dots: $('carDots'), viewDone: $('carViewDone'),
   },
-  { prepare: carouselPrepare, save: carouselSave },
+  {
+    prepare: () => carouselPrepare(photos),
+    pick: () => els.carFile.click(),
+    edit: (id) => {
+      carousel.hide();
+      loadPhoto(id);
+    },
+    drop: (ids) => {
+      const before = photos;
+      photos = photos.filter((p) => !ids.includes(p.id));
+      return () => (photos = before);
+    },
+    toast: (text, fn) => {
+      undoFn = fn;
+      showToast(text);
+    },
+    leave: leaveCarousel,
+    save: carouselSave,
+  },
 );
 
-// Runs fn on each open photo, decoded one at a time, with its own edits.
+// While a carousel photo is being edited, the header only leads back to it.
+function syncCarMode() {
+  els.carBack.hidden = !carMode;
+  if (carMode) els.close.hidden = els.open.hidden = els.save.hidden = true;
+}
+
+// Photos picked for a new carousel, or added to the one being made.
+async function carouselFiles(files) {
+  const adding = carMode;
+  staged = adding ? photos.slice() : [];
+  addFiles(files, defaultEdits());
+  const list = staged;
+  staged = null;
+  const fresh = list.filter((p) => !photos.includes(p));
+  if (!fresh.length) return;
+  if (!adding) {
+    carMode = true;
+    photos = list;
+    currentId = 0;
+    if (!(await carousel.open())) leaveCarousel();
+  } else {
+    photos = list;
+    const ready = await carouselPrepare(fresh);
+    if (ready) carousel.addItems(ready);
+  }
+  fillThumbs();
+}
+
+function leaveCarousel() {
+  carousel.end();
+  for (const c of carCache.values()) c.canvas.width = c.canvas.height = 0;
+  carCache.clear();
+  carMode = false;
+  clearPhotos();
+}
+
+// What a photo's small copy depends on.
+function carKey(p) {
+  return JSON.stringify({ ...p.edits, look: p.edits.look?.id, crop: p.crop, removals: p.removals?.length || 0 });
+}
+
+// Runs fn on a photo, decoded (unless it's the one open), with its own edits.
 async function withPhoto(p, fn) {
   const isCurrent = p.id === currentId && img;
   const im = isCurrent ? img : await decode(p.file);
@@ -2310,32 +2382,45 @@ async function withPhoto(p, fn) {
   }
 }
 
-// Every open photo, developed small, to lay out on the strip.
-async function carouselPrepare() {
-  if (!photos.length || !engine) return null;
+// The photos, developed small to lay out on the strip; only those whose
+// edits changed since last time are developed again. Photos that can't be
+// opened are left out.
+async function carouselPrepare(list) {
+  if (!engine) return null;
   saveEdits();
-  const list = [];
+  const out = [];
+  const bad = [];
   try {
-    for (const [i, p] of photos.entries()) {
-      setBusy(`Getting photos ready (${i + 1} of ${photos.length})…`);
-      await nextFrame();
-      await withPhoto(p, (im, opts) => {
-        const scale = Math.min(1, CAROUSEL_WORK / Math.max(im.naturalWidth, im.naturalHeight));
-        const { out, s } = develop(im, opts, scale);
-        carouselFull.set(p.id, out.width / s);
-        list.push({ id: p.id, canvas: out });
-      });
+    for (const [i, p] of list.entries()) {
+      const key = carKey(p);
+      let c = carCache.get(p.id);
+      if (!c || c.key !== key) {
+        setBusy(`Getting photos ready (${i + 1} of ${list.length})…`);
+        await nextFrame();
+        try {
+          await withPhoto(p, (im, opts) => {
+            const { out: o, s } = develop(im, opts, Math.min(1, CAROUSEL_WORK / Math.max(im.naturalWidth, im.naturalHeight)));
+            if (c) c.canvas.width = c.canvas.height = 0;
+            c = { key, canvas: o, fullW: o.width / s };
+            carCache.set(p.id, c);
+          });
+        } catch {
+          bad.push(p);
+          continue;
+        }
+      }
+      out.push({ id: p.id, canvas: c.canvas });
     }
-    return list;
-  } catch (e) {
-    for (const x of list) x.canvas.width = x.canvas.height = 0;
-    showError(`Couldn't get the photos ready. ${e.message || ''}`);
-    return null;
   } finally {
-    engine.setSource(preview);
+    if (preview) engine.setSource(preview);
     requestRender();
     setBusy(null);
   }
+  if (bad.length) {
+    photos = photos.filter((p) => !bad.includes(p));
+    showError(`Couldn't open ${bad.length === 1 ? bad[0].file.name : `${bad.length} photos`}, so ${bad.length === 1 ? 'it was' : 'they were'} left out.`);
+  }
+  return out.length ? out : null;
 }
 
 // Develops each photo at the size it takes on the slides, then saves them in order.
@@ -2348,7 +2433,7 @@ async function carouselSave(lay) {
       setBusy(`Developing photo ${++n} of ${lay.items.length}…`);
       await nextFrame();
       const p = photos.find((x) => x.id === it.id);
-      const out = await withPhoto(p, (im, opts) => develop(im, opts, Math.min(1, pxW / (carouselFull.get(p.id) || pxW))).out);
+      const out = await withPhoto(p, (im, opts) => develop(im, opts, Math.min(1, pxW / (carCache.get(p.id)?.fullW || pxW))).out);
       return { canvas: out, done: () => (out.width = out.height = 0) };
     });
     setBusy('Saving slides…');
@@ -2365,7 +2450,7 @@ async function carouselSave(lay) {
   } catch (e) {
     showError(`Saving the carousel failed. ${e.message || ''}`);
   } finally {
-    engine.setSource(preview);
+    if (preview) engine.setSource(preview);
     requestRender();
     setBusy(null);
   }

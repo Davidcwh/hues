@@ -21,6 +21,7 @@
       <button id="close" class="ghost icon-btn" type="button" hidden aria-label="Close photos">
         <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
       </button>
+      <button id="carBack" class="ghost back-btn" type="button" hidden>‹ Carousel</button>
       <h1>Hues</h1>
     </div>
     <div class="actions">
@@ -28,7 +29,6 @@
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
         <span>Photos</span><span id="openCount" class="count"></span>
       </button>
-      <button id="carOpen" class="ghost icon-btn car-open" type="button" hidden aria-label="Make an Instagram carousel"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="1.5" y="5" width="7" height="14" rx="1"/><rect x="8.5" y="5" width="7" height="14" rx="1"/><rect x="15.5" y="5" width="7" height="14" rx="1"/><path d="M4 15.5l4.5-4.5 4 3.5 4-5 5 5" stroke-linecap="round"/></svg></button>
       <button id="save" class="primary" hidden>Save</button>
     </div>
   </header>
@@ -42,7 +42,8 @@
       <canvas id="curveLayer" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big pick">Choose photos</button>
-        <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
+        <button id="pickCarousel" class="ghost big pick">Make a carousel</button>
+        <p>Film looks, grain, frames and Instagram carousels.<br>Your photos stay on this phone.</p>
         <p class="fine">Film presets imitate these stocks, tuned against real film scans. They aren't official or connected with Kodak, Fujifilm, Ilford or CineStill.</p>
       </div>
       <div id="hint" hidden>Hold to compare · pinch to zoom</div>
@@ -136,6 +137,7 @@
 
   <input id="file" type="file" accept="image/*" multiple hidden>
   <input id="matchFile" type="file" accept="image/*" hidden>
+  <input id="carFile" type="file" accept="image/*" multiple hidden>
 
   <div id="review" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="reviewTitle">
     <div class="review-inner">
@@ -165,14 +167,15 @@
         <button id="carSave" class="primary" type="button">Save</button>
       </div>
     </header>
-    <div id="carStage" class="car-stage"><div id="carStrip" class="car-strip"></div></div>
+    <div id="carStage" class="car-stage">
+      <div id="carTrack" class="car-track">
+        <div id="carStrip" class="car-strip"></div>
+        <div id="carAddSlide" class="cadd" role="button" aria-label="Add a slide"><span>+</span></div>
+      </div>
+    </div>
     <div class="car-panel">
       <div class="car-row">
-        <div class="car-count">
-          <button id="carLess" class="ghost icon-btn" type="button" aria-label="Fewer slides">−</button>
-          <span id="carCount"></span>
-          <button id="carMore" class="ghost icon-btn" type="button" aria-label="More slides">+</button>
-        </div>
+        <span id="carCount" class="car-count"></span>
         <div id="carShapes" class="seg" role="tablist" aria-label="Slide shape"></div>
       </div>
       <div class="car-row">
@@ -180,11 +183,14 @@
         <label class="switch"><input id="carBorder" type="checkbox"><span>Border</span></label>
       </div>
       <div class="car-row">
-        <button id="carFront" class="ghost" type="button">To front</button>
-        <button id="carRemove" class="ghost" type="button">Take out</button>
+        <button id="carAdd" class="ghost" type="button">Add photos</button>
         <button id="carArrange" class="ghost" type="button">Re-arrange</button>
       </div>
-      <p class="note">Drag photos anywhere, across the lines too. Pinch a photo to resize it.</p>
+      <div class="car-row">
+        <button id="carEdit" class="ghost" type="button">Edit</button>
+        <button id="carFront" class="ghost" type="button">To front</button>
+        <button id="carRemove" class="ghost" type="button">Take out</button>
+      </div>
     </div>
   </div>
 

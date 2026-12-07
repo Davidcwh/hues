@@ -77,7 +77,8 @@ main {
 }
 #view { display: block; border-radius: 2px; }
 #empty { text-align: center; color: var(--muted); }
-#empty .pick { min-width: 240px; padding: 20px 36px; font-size: 20px; border-radius: 999px; }
+#empty .pick { display: block; margin: 0 auto; min-width: 260px; padding: 20px 36px; font-size: 20px; border-radius: 999px; }
+#empty .pick + .pick { margin-top: 12px; color: var(--text); font-size: 18px; padding: 16px 36px; }
 #empty p { margin-top: 16px; }
 #hint {
   position: absolute;
@@ -580,9 +581,31 @@ button.danger { color: #ff8a73; }
   user-select: none;
   -webkit-user-select: none;
 }
-.car-strip { position: absolute; left: 0; top: 50%; overflow: hidden; box-shadow: 0 2px 18px rgba(0, 0, 0, 0.5); }
+.car-track { position: absolute; left: 0; top: 50%; }
+.car-strip { position: absolute; left: 0; top: 0; overflow: hidden; box-shadow: 0 2px 18px rgba(0, 0, 0, 0.5); }
+.cadd {
+  position: absolute;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #2a2521;
+  border: 2px dashed #4a423b;
+  border-left: 0;
+  color: #8a7d70;
+  font-size: 40px;
+  cursor: pointer;
+}
+.cadd span { pointer-events: none; }
+.chandle { display: none; position: absolute; width: 28px; height: 28px; margin: -14px; z-index: 2; }
+.chandle::after { content: ''; position: absolute; inset: 8px; border-radius: 50%; background: #fff; border: 2px solid var(--accent); box-sizing: border-box; }
+.citem.on .chandle { display: block; }
+.chandle.tl { left: 0; top: 0; cursor: nwse-resize; }
+.chandle.tr { right: 0; top: 0; cursor: nesw-resize; }
+.chandle.br { right: 0; bottom: 0; cursor: nwse-resize; }
+.chandle.bl { left: 0; bottom: 0; cursor: nesw-resize; }
 .citem { position: absolute; cursor: grab; }
-.citem canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.citem canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; pointer-events: none; }
 .citem.on { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
 .cseam { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(255, 178, 92, 0.9); pointer-events: none; z-index: 2; }
 .cnum {
@@ -597,7 +620,11 @@ button.danger { color: #ff8a73; }
   font-size: 11px;
   text-align: center;
   pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
+.cdel { pointer-events: auto; padding: 0 2px 0 4px; font-size: 14px; line-height: 1; cursor: pointer; }
 .cguide { position: absolute; z-index: 3; pointer-events: none; background: #4fd1ff; }
 .cguide.v { top: 0; bottom: 0; width: 1px; }
 .cguide.h { left: 0; right: 0; height: 1px; }
@@ -605,9 +632,8 @@ button.danger { color: #ff8a73; }
 .car-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .car-row > .ghost { flex: 1; padding: 8px 6px; font-size: 14px; }
 .car-row button:disabled { opacity: 0.35; }
-.car-count { display: flex; align-items: center; gap: 10px; font-size: 14px; }
-.car-count span { min-width: 58px; text-align: center; }
-.car-count .icon-btn { width: 34px; height: 34px; font-size: 20px; line-height: 1; }
+.car-count { font-size: 14px; color: var(--muted); }
+.back-btn { padding: 6px 12px; font-size: 15px; }
 .car-colours { display: flex; gap: 8px; overflow-x: auto; }
 .swatch { width: 30px; height: 30px; padding: 0; flex: 0 0 auto; border: 1px solid var(--line); }
 .swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }

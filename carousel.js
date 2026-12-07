@@ -16,6 +16,7 @@ const MIN_SLIDES = 2;
 const MAX_SLIDES = 10;
 const BORDER = 0.018; // of a slide's height
 const SNAP_PX = 8;
+const MIN_W = 0.12; // the smallest photo, in slide heights
 const PAD = 16; // px of background either side of the strip
 const COLOURS = ['#ffffff', '#f3ece3', '#111111'];
 
@@ -87,15 +88,22 @@ export async function renderSlides(lay, slideW, source) {
 }
 
 // The editor: a strip you scroll with one finger on the background, photos
-// you drag with one finger and resize with two.
+// you drag with one finger and resize by a corner or with two fingers. A
+// grey slide at the end adds a slide; × on a slide's number deletes it.
 export class CarouselEditor {
-  // host: { prepare() -> Promise<[{ id, canvas }]> or null, save(lay) }
+  // host: {
+  //   prepare() -> Promise<[{ id, canvas }]> or null: every carousel photo, developed small
+  //   pick(): opens the photo picker; the app then calls addItems
+  //   edit(id): opens the photo in the editor (the carousel is hidden meanwhile)
+  //   drop(ids) -> undo function: the photos leave the carousel
+  //   toast(text, undo), leave(), save(lay)
+  // }
   constructor(els, host) {
     this.els = els;
     this.host = host;
-    this.pics = new Map(); // id -> working canvas, also the one on the strip
-    this.lay = null;
-    this.key = '';
+    this.pics = new Map(); // id -> working canvas (the app's), also the one on the strip
+    this.lay = null; // null until a carousel starts; kept while editing a photo
+    this.all = [];
     this.sel = null;
     this.scroll = 0;
     this.u = 1;
@@ -104,50 +112,86 @@ export class CarouselEditor {
     this.build();
   }
 
+  // Starts a carousel, or comes back to it after editing a photo.
   async open() {
     const list = await this.host.prepare();
-    if (!list) return;
+    if (!list) return false;
     this.pics = new Map(list.map((p) => [p.id, p.canvas]));
-    const key = list.map((p) => p.id).join(',');
     const ars = new Map(list.map((p) => [p.id, p.canvas.width / p.canvas.height]));
-    if (this.lay && key === this.key) {
-      // Same photos: keep the layout; edits may have changed their shapes.
+    this.all = list.map((p) => ({ id: p.id, ar: ars.get(p.id) }));
+    if (this.lay) {
+      // Back from editing: same places; a new crop may change a photo's shape.
       this.lay.items = this.lay.items.filter((it) => ars.has(it.id)).map((it) => ({ ...it, ar: ars.get(it.id) }));
     } else {
       const count = defaultCount(list.length);
-      this.lay = { count, shape: '4:5', ratio: 4 / 5, bg: COLOURS[0], border: false, items: [] };
-      this.lay.items = autoLayout(list.map((p) => ({ id: p.id, ar: ars.get(p.id) })), count, this.lay.ratio);
+      this.lay = { count, shape: '4:5', ratio: 4 / 5, bg: COLOURS[0], border: false, items: autoLayout(this.all, count, 4 / 5) };
+      this.scroll = 0;
+      this.sel = null;
     }
-    this.key = key;
-    this.all = list.map((p) => ({ id: p.id, ar: ars.get(p.id) }));
-    // The fixed colours, then up to three from the photos, unlike any already there.
-    this.colours = [...COLOURS];
-    for (const p of list) {
-      const c = average(p.canvas);
-      if (this.colours.length < COLOURS.length + 3 && this.colours.every((x) => distance(x, c) > 48)) this.colours.push(c);
-    }
-    this.sel = null;
-    this.scroll = 0;
+    if (this.sel) this.sel = this.lay.items.find((it) => it.id === this.sel.id) || null;
+    this.pickColours();
     this.els.root.hidden = false;
-    this.syncPanel();
     this.layoutStrip();
+    return true;
   }
 
-  close() {
+  // Hidden while one of its photos is being edited.
+  hide() {
+    this.els.root.hidden = true;
+  }
+
+  // Ends the carousel.
+  end() {
     this.els.root.hidden = true;
     this.els.view.hidden = true;
     this.els.strip.innerHTML = '';
-    for (const c of this.pics.values()) c.width = c.height = 0;
-    this.pics.clear();
+    this.pics = new Map();
+    this.lay = null;
+    this.all = [];
+    this.sel = null;
+  }
+
+  // The fixed colours, then up to three from the photos, unlike any already there.
+  pickColours() {
+    this.colours = [...COLOURS];
+    for (const c of this.pics.values()) {
+      const a = average(c);
+      if (this.colours.length < COLOURS.length + 3 && this.colours.every((x) => distance(x, a) > 48)) this.colours.push(a);
+    }
+    if (this.lay && !this.colours.includes(this.lay.bg)) this.colours.push(this.lay.bg);
+  }
+
+  // New photos land in the middle of the slide on screen, a little apart.
+  addItems(list) {
+    const { ratio, count } = this.lay;
+    const k = clamp(Math.floor((this.scroll + this.els.stage.clientWidth / 2 - PAD) / (ratio * this.u)), 0, count - 1);
+    let last = null;
+    list.forEach((p, i) => {
+      this.pics.set(p.id, p.canvas);
+      const ar = p.canvas.width / p.canvas.height;
+      this.all.push({ id: p.id, ar });
+      let h = 0.5;
+      let w = h * ar;
+      if (w > ratio * 0.9) {
+        w = ratio * 0.9;
+        h = w / ar;
+      }
+      const off = (i - (list.length - 1) / 2) * 0.05;
+      last = { id: p.id, ar, x: (k + 0.5) * ratio - w / 2 + off, y: 0.5 - h / 2 + off, w };
+      this.lay.items.push(last);
+    });
+    this.pickColours();
+    this.sel = last;
+    this.render();
   }
 
   // ---------- building ----------
 
   build() {
     const e = this.els;
-    e.close.addEventListener('click', () => this.close());
-    e.less.addEventListener('click', () => this.setCount(this.lay.count - 1));
-    e.more.addEventListener('click', () => this.setCount(this.lay.count + 1));
+    e.close.addEventListener('click', () => {
+      if (confirm('Close this carousel? Its layout isn’t kept.')) this.host.leave();
+    });
     for (const s of SHAPES) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -161,6 +205,8 @@ export class CarouselEditor {
       this.lay.border = e.border.checked;
       this.render();
     });
+    e.add.addEventListener('click', () => this.host.pick());
+    e.edit.addEventListener('click', () => this.sel && this.host.edit(this.sel.id));
     e.front.addEventListener('click', () => {
       const i = this.lay.items.indexOf(this.sel);
       if (i < 0) return;
@@ -169,13 +215,11 @@ export class CarouselEditor {
       this.render();
     });
     e.remove.addEventListener('click', () => {
-      this.lay.items = this.lay.items.filter((it) => it !== this.sel);
-      this.select(null);
-      this.render();
+      if (this.sel) this.takeOut([this.sel], 'Photo taken out');
     });
     e.arrange.addEventListener('click', () => {
       this.lay.items = autoLayout(this.all, this.lay.count, this.lay.ratio);
-      this.select(null);
+      this.sel = null;
       this.render();
     });
     e.previewBtn.addEventListener('click', () => this.preview());
@@ -200,15 +244,44 @@ export class CarouselEditor {
   }
 
   snapshot() {
-    return { ...this.lay, items: this.lay.items.map((it) => ({ ...it })) };
+    return { ...this.lay, items: this.lay.items.map(({ el, ...it }) => ({ ...it })) };
+  }
+
+  // Takes photos off the strip, and out of the carousel, with Undo.
+  takeOut(items, text, change = () => {}) {
+    const lay = this.snapshot();
+    const all = this.all.slice();
+    const ids = items.map((it) => it.id);
+    this.lay.items = this.lay.items.filter((it) => !items.includes(it));
+    this.all = this.all.filter((p) => !ids.includes(p.id));
+    change();
+    this.sel = null;
+    this.render();
+    const back = ids.length ? this.host.drop(ids) : () => {};
+    this.host.toast(text, () => {
+      back();
+      this.lay = lay;
+      this.all = all;
+      this.layoutStrip();
+    });
+  }
+
+  // Deletes slide k: photos centred on it leave; later ones move up a slide.
+  deleteSlide(k) {
+    const { ratio } = this.lay;
+    const centre = (it) => (it.x + it.w / 2) / ratio;
+    const gone = this.lay.items.filter((it) => Math.floor(centre(it)) === k);
+    this.takeOut(gone, `Slide ${k + 1} deleted`, () => {
+      for (const it of this.lay.items) if (centre(it) >= k + 1) it.x -= ratio;
+      this.lay.count--;
+    });
+    this.layoutStrip();
   }
 
   syncPanel() {
     const e = this.els;
     const { count, shape } = this.lay;
     e.count.textContent = `${count} slides`;
-    e.less.disabled = count <= MIN_SLIDES;
-    e.more.disabled = count >= MAX_SLIDES;
     for (const b of e.shapes.children) b.setAttribute('aria-selected', String(b.dataset.id === shape));
     e.border.checked = this.lay.border;
     e.colours.innerHTML = '';
@@ -221,17 +294,15 @@ export class CarouselEditor {
       b.setAttribute('aria-pressed', String(c === this.lay.bg));
       b.addEventListener('click', () => {
         this.lay.bg = c;
-        this.syncPanel();
         this.render();
       });
       e.colours.append(b);
     }
-    e.front.disabled = e.remove.disabled = !this.sel;
+    e.edit.disabled = e.front.disabled = e.remove.disabled = !this.sel;
   }
 
   setCount(n) {
     this.lay.count = clamp(n, MIN_SLIDES, MAX_SLIDES);
-    this.syncPanel();
     this.layoutStrip();
   }
 
@@ -241,7 +312,6 @@ export class CarouselEditor {
     for (const it of this.lay.items) it.x = (it.x + it.w / 2) * k - it.w / 2;
     this.lay.shape = s.id;
     this.lay.ratio = s.ratio;
-    this.syncPanel();
     this.layoutStrip();
   }
 
@@ -252,47 +322,64 @@ export class CarouselEditor {
     const st = this.els.stage.getBoundingClientRect();
     const { ratio } = this.lay;
     this.u = Math.max(80, Math.min(st.height - 40, (st.width * 0.56) / ratio));
-    this.setScroll(this.scroll);
     this.render();
+    this.setScroll(this.scroll);
   }
 
-  maxScroll() {
-    const w = this.lay.count * this.lay.ratio * this.u + 2 * PAD;
-    return Math.max(0, w - this.els.stage.clientWidth);
+  // The strip and, while there's room for more, the grey slide that adds one.
+  trackWidth() {
+    const { count, ratio } = this.lay;
+    return (count + (count < MAX_SLIDES ? 1 : 0)) * ratio * this.u;
   }
 
   setScroll(v) {
-    this.scroll = clamp(v, 0, this.maxScroll());
-    const w = this.lay.count * this.lay.ratio * this.u;
-    const left = w + 2 * PAD < this.els.stage.clientWidth ? (this.els.stage.clientWidth - w) / 2 : PAD - this.scroll;
-    this.els.strip.style.transform = `translate(${left}px, -50%)`;
+    const sw = this.els.stage.clientWidth;
+    const w = this.trackWidth();
+    this.scroll = clamp(v, 0, Math.max(0, w + 2 * PAD - sw));
+    const left = w + 2 * PAD < sw ? (sw - w) / 2 : PAD - this.scroll;
+    this.els.track.style.transform = `translate(${left}px, -50%)`;
   }
 
   render() {
-    const { strip } = this.els;
+    const { strip, track } = this.els;
     const { count, ratio, bg, border, items } = this.lay;
     const u = this.u;
-    strip.style.width = `${count * ratio * u}px`;
+    const sw = count * ratio * u;
+    track.style.width = `${this.trackWidth()}px`;
+    track.style.height = `${u}px`;
+    strip.style.width = `${sw}px`;
     strip.style.height = `${u}px`;
     strip.style.background = bg;
     strip.innerHTML = '';
     for (const it of items) {
       const d = document.createElement('div');
       d.className = 'citem';
-      d.dataset.id = it.id;
       place(d, it, u);
       if (border) d.style.boxShadow = `0 0 0 ${BORDER * u}px #fff`;
-      if (it === this.sel) d.classList.add('on');
       const pic = this.pics.get(it.id);
       if (pic) d.append(pic);
+      for (const c of ['tl', 'tr', 'br', 'bl']) {
+        const h = document.createElement('div');
+        h.className = `chandle ${c}`;
+        h.dataset.corner = c;
+        d.append(h);
+      }
       it.el = d;
       strip.append(d);
     }
     for (let i = 0; i < count; i++) {
       const n = document.createElement('div');
       n.className = 'cnum';
-      n.textContent = String(i + 1);
       n.style.left = `${i * ratio * u + 6}px`;
+      n.innerHTML = `<span>${i + 1}</span>`;
+      if (count > MIN_SLIDES) {
+        const x = document.createElement('span');
+        x.className = 'cdel';
+        x.dataset.del = String(i);
+        x.setAttribute('aria-label', `Delete slide ${i + 1}`);
+        x.textContent = '×';
+        n.append(x);
+      }
       strip.append(n);
       if (i) {
         const s = document.createElement('div');
@@ -303,7 +390,12 @@ export class CarouselEditor {
     }
     this.guideX = this.guide('v');
     this.guideY = this.guide('h');
-    this.syncPanel();
+    const add = this.els.addSlide;
+    add.hidden = count >= MAX_SLIDES;
+    add.style.left = `${sw}px`;
+    add.style.width = `${ratio * u}px`;
+    add.style.height = `${u}px`;
+    this.select(this.sel);
   }
 
   guide(kind) {
@@ -332,11 +424,20 @@ export class CarouselEditor {
     this.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     cancelAnimationFrame(this.glide);
     if (this.pointers.size === 1) {
+      const handle = ev.target.closest('.chandle');
       const el = ev.target.closest('.citem');
       const it = el && this.lay.items.find((x) => x.el === el);
       this.moved = false;
+      this.target = ev.target;
       this.start = { cx: ev.clientX, cy: ev.clientY, scroll: this.scroll };
-      if (it) {
+      if (handle && it === this.sel) {
+        // Resize from a corner: the opposite corner stays put.
+        const c = handle.dataset.corner;
+        const h = it.w / it.ar;
+        this.mode = 'corner';
+        this.start.corner = c;
+        this.start.anchor = { x: c.includes('l') ? it.x + it.w : it.x, y: c.includes('t') ? it.y + h : it.y };
+      } else if (it) {
         this.select(it);
         this.mode = 'drag';
         this.start.it = { x: it.x, y: it.y };
@@ -362,25 +463,26 @@ export class CarouselEditor {
   move(ev) {
     if (!this.pointers.has(ev.pointerId)) return;
     this.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (Math.abs(ev.clientX - (this.start?.cx ?? ev.clientX)) > 4 || Math.abs(ev.clientY - (this.start?.cy ?? ev.clientY)) > 4) this.moved = true;
+    const it = this.sel;
     if (this.mode === 'pan') {
-      const dx = ev.clientX - this.start.cx;
-      if (Math.abs(dx) > 4) this.moved = true;
-      this.setScroll(this.start.scroll - dx);
+      this.setScroll(this.start.scroll - (ev.clientX - this.start.cx));
       const dt = Math.max(1, ev.timeStamp - this.last.t);
       this.vel = 0.8 * ((this.last.x - ev.clientX) / dt) + 0.2 * this.vel;
       this.last = { x: ev.clientX, t: ev.timeStamp };
     } else if (this.mode === 'drag') {
-      const it = this.sel;
       it.x = this.start.it.x + (ev.clientX - this.start.cx) / this.u;
       it.y = this.start.it.y + (ev.clientY - this.start.cy) / this.u;
-      this.snap(it);
+      this.snapMove(it);
+      place(it.el, it, this.u);
+    } else if (this.mode === 'corner') {
+      this.cornerTo(it, this.at(ev));
       place(it.el, it, this.u);
     } else if (this.mode === 'pinch') {
       const [a, b] = [...this.pointers.values()];
       const m = this.at({ clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 });
       const s0 = this.start;
-      const k = clamp(Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, s0.d), 0.12 / s0.it.w, (this.lay.count * this.lay.ratio * 1.5) / s0.it.w);
-      const it = this.sel;
+      const k = clamp(Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, s0.d), MIN_W / s0.it.w, this.maxW() / s0.it.w);
       it.w = s0.it.w * k;
       it.x = m.x - (s0.m.x - s0.it.x) * k;
       it.y = m.y - (s0.m.y - s0.it.y) * k;
@@ -391,11 +493,22 @@ export class CarouselEditor {
   up(ev) {
     if (!this.pointers.delete(ev.pointerId)) return;
     if (this.mode === 'pan' && this.pointers.size === 0) {
-      if (!this.moved) this.select(null);
-      else this.coast();
+      if (this.moved) this.coast();
+      else this.tap(this.target);
     }
     if (this.pointers.size === 0 || this.mode === 'pinch') this.mode = null;
     this.hideGuides();
+  }
+
+  // A tap on the background: the grey slide adds a slide, × deletes one,
+  // anywhere else lets go of the selected photo.
+  tap(target) {
+    const del = target?.closest?.('[data-del]');
+    if (del) this.deleteSlide(Number(del.dataset.del));
+    else if (target?.closest?.('.cadd')) {
+      this.setCount(this.lay.count + 1);
+      this.setScroll(this.scroll + this.lay.ratio * this.u);
+    } else this.select(null);
   }
 
   // Keeps sliding a little after a flick.
@@ -410,36 +523,85 @@ export class CarouselEditor {
     this.glide = requestAnimationFrame(step);
   }
 
-  // Pulls an edge or the middle of the photo onto a slide line, a slide's
-  // middle, or the strip's top, middle or bottom, when close.
-  snap(it) {
+  maxW() {
+    return this.lay.count * this.lay.ratio * 1.5;
+  }
+
+  // Lines a photo's edges snap to: slide lines and middles, the strip's top,
+  // middle and bottom, and the edges of the other photos.
+  lines(it) {
     const { count, ratio } = this.lay;
-    const t = SNAP_PX / this.u;
-    const h = it.w / it.ar;
     const xs = [];
+    const ys = [0, 0.5, 1];
     for (let k = 0; k <= count; k++) xs.push(k * ratio);
     for (let k = 0; k < count; k++) xs.push((k + 0.5) * ratio);
-    const best = (edges, lines) => {
-      let d = null;
-      let at = null;
-      for (const e of edges) {
-        for (const l of lines) {
-          if (Math.abs(l - e) <= t && (d === null || Math.abs(l - e) < Math.abs(d))) {
-            d = l - e;
-            at = l;
-          }
+    for (const o of this.lay.items) {
+      if (o === it) continue;
+      xs.push(o.x, o.x + o.w);
+      ys.push(o.y, o.y + o.w / o.ar);
+    }
+    return { xs, ys };
+  }
+
+  // The nearest line to any of the edges, within snapping distance.
+  nearest(edges, lines) {
+    const t = SNAP_PX / this.u;
+    let d = null;
+    let at = null;
+    for (const e of edges) {
+      for (const l of lines) {
+        if (Math.abs(l - e) <= t && (d === null || Math.abs(l - e) < Math.abs(d))) {
+          d = l - e;
+          at = l;
         }
       }
-      return { d, at };
-    };
-    const bx = best([it.x, it.x + it.w / 2, it.x + it.w], xs);
-    const by = best([it.y, it.y + h / 2, it.y + h], [0, 0.5, 1]);
+    }
+    return { d, at };
+  }
+
+  snapMove(it) {
+    const { xs, ys } = this.lines(it);
+    const h = it.w / it.ar;
+    const bx = this.nearest([it.x, it.x + it.w / 2, it.x + it.w], xs);
+    const by = this.nearest([it.y, it.y + h / 2, it.y + h], ys);
     if (bx.d !== null) it.x += bx.d;
     if (by.d !== null) it.y += by.d;
-    this.guideX.hidden = bx.d === null;
-    this.guideY.hidden = by.d === null;
-    if (bx.d !== null) this.guideX.style.left = `${bx.at * this.u}px`;
-    if (by.d !== null) this.guideY.style.top = `${by.at * this.u}px`;
+    this.showGuides(bx.at, by.at);
+  }
+
+  // Resizes from the dragged corner to p, keeping the shape; the moving
+  // edge snaps to a line when close.
+  cornerTo(it, p) {
+    const { corner, anchor: a } = this.start;
+    const left = corner.includes('l');
+    const top = corner.includes('t');
+    let w = clamp(Math.max(Math.abs(p.x - a.x), Math.abs(p.y - a.y) * it.ar), MIN_W, this.maxW());
+    const { xs, ys } = this.lines(it);
+    const bx = this.nearest([left ? a.x - w : a.x + w], xs);
+    let gx = null;
+    let gy = null;
+    if (bx.d !== null) {
+      w = Math.abs(bx.at - a.x);
+      gx = bx.at;
+    } else {
+      const by = this.nearest([top ? a.y - w / it.ar : a.y + w / it.ar], ys);
+      if (by.d !== null) {
+        w = Math.abs(by.at - a.y) * it.ar;
+        gy = by.at;
+      }
+    }
+    w = clamp(w, MIN_W, this.maxW());
+    it.w = w;
+    it.x = left ? a.x - w : a.x;
+    it.y = top ? a.y - w / it.ar : a.y;
+    this.showGuides(gx, gy);
+  }
+
+  showGuides(x, y) {
+    this.guideX.hidden = x === null;
+    this.guideY.hidden = y === null;
+    if (x !== null) this.guideX.style.left = `${x * this.u}px`;
+    if (y !== null) this.guideY.style.top = `${y * this.u}px`;
   }
 
   hideGuides() {
