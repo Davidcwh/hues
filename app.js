@@ -1,6 +1,6 @@
 import { Engine } from './engine.js';
 import { LOOKS, GROUPS } from './looks.js';
-import { FRAMES, frameGeom, compose } from './frame.js';
+import { FRAMES, THREE_TWO, frameGeom, compose, filmInfo } from './frame.js';
 import { Viewport } from './zoom.js';
 import * as Remove from './remove.js';
 import * as Crop from './crop.js';
@@ -371,9 +371,24 @@ function buildFrames() {
     b.textContent = f.name;
     b.dataset.id = f.id;
     b.addEventListener('click', () => {
+      const p = currentPhoto();
+      const was = { frame: state.frame, crop: p?.crop || null };
       state.frame = f.id;
       syncControls();
       requestRender();
+      // A 35 mm frame or slide holds a 3:2 photo: crop to it (the Crop tab can adjust).
+      const r = img && cropSolve().rect;
+      const ratio = r ? Math.max(r.w, r.h) / Math.min(r.w, r.h) : 1.5;
+      if (p && img && THREE_TWO.includes(f.id) && Math.abs(ratio - 1.5) > 0.01) {
+        setCropOf(p, { ...cropOf(p), aspect: r.w >= r.h ? '3:2' : '2:3', rect: null });
+        undoFn = () => {
+          state.frame = was.frame;
+          saveEdits();
+          syncControls();
+          setCropOf(p, was.crop);
+        };
+        showToast('Cropped to 3:2 for this frame');
+      }
     });
     els.frames.append(b);
   }
@@ -1107,7 +1122,7 @@ function renderPreview() {
   viewEl.style.height = `${cssH}px`;
   const ctx = viewEl.getContext('2d');
   ctx.clearRect(0, 0, viewEl.width, viewEl.height);
-  compose(ctx, src, g, iw, ih, frame, state.stamp && !plain && !cropping ? state.date : null);
+  compose(ctx, src, g, iw, ih, frame, state.stamp && !plain && !cropping ? state.date : null, filmInfo(state.look, state.seed));
 
   viewGeom = { g, iw, ih, view };
   viewBase = { x: (box.width - cssW) / 2, y: (box.height - cssH) / 2, w: cssW, h: cssH };
@@ -1787,7 +1802,7 @@ function develop(image, { date, seed, edits = editsOf(state), removals = [], cro
   ih = got.h;
   const g = frameGeom(edits.frame, iw, ih);
   const out = canvas(g.outW, g.outH);
-  compose(out.getContext('2d'), engine.canvas, g, iw, ih, edits.frame, edits.stamp ? date : null);
+  compose(out.getContext('2d'), engine.canvas, g, iw, ih, edits.frame, edits.stamp ? date : null, filmInfo(edits.look, seed));
   return { out, g, iw, ih, s };
 }
 

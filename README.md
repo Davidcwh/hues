@@ -15,7 +15,7 @@ A small web app that gives phone photos a film look. Everything runs in the brow
 - **Remove:** in Edit → Remove, paint over something (a person, a sign, a stray object) and it's filled in from its surroundings by an AI model, on the phone, offline after the first use. The first stroke downloads the model (37 MB) and takes about 10 s to get ready; each removal then takes about 8 s on an iPhone. Undo last and Clear all take removals back; Reset photo clears them too.
 - **Crop:** shapes (Original, Free, 1:1, 4:5, 5:4, 3:2, 2:3, 16:9, 9:16), Rotate a quarter turn, Straighten, and Vertical and Horizontal perspective. Drag the box's corners to resize it, or inside it to move it; it always stays on the photo, so turning never leaves blank corners. Each photo keeps its own crop; Reset photo clears it too.
 - **Presets:** save the current look and edits as your own preset (frame and date stamp aren't included). They're kept on this phone; hold one to rename it, update it with the current edits, or delete it.
-- **Frames:** Instant (instant-camera border) and Print (thin white border).
+- **Frames:** Instant (instant-camera border), Print (thin white border), 35 mm (film strip with sprocket holes and edge printing), Medium format (black film edge with a rough inside) and Slide (pale plastic mount). The film edges print "HUES", the look's film speed and a frame number. 35 mm and Slide crop the photo to 3:2; the Crop tab can adjust it.
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
 - **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result. With several photos, "Save all" develops each one with its own edits and hands them to the share sheet together.
 
