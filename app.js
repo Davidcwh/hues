@@ -5,6 +5,7 @@ import { Viewport } from './zoom.js';
 import * as Remove from './remove.js';
 import * as Crop from './crop.js';
 import * as Tone from './tone.js';
+import { colourStats } from './match.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -58,10 +59,14 @@ const USER_KEYS = Object.keys(USER_ZERO);
 // Effects that start at the look's own value.
 const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette', 'leak', 'dust'];
 // What a custom preset keeps: the look and every edit, not frame or stamp.
-const PRESET_KEYS = ['strength', ...USER_KEYS, ...LOOK_DEFAULTS];
+// match: a reference photo's colour stats (match.js), only with the Matched look.
+const PRESET_KEYS = ['strength', 'match', ...USER_KEYS, ...LOOK_DEFAULTS];
 // A photo's own edits (its date and grain pattern are kept separately).
 const EDIT_KEYS = ['look', ...PRESET_KEYS, 'frame', 'stamp'];
 const ORIGINAL = LOOKS.find((l) => l.id === 'none');
+// Match colours: no look of its own, only the reference photo's colours.
+const MATCH = { ...ORIGINAL, id: 'match', name: 'Matched', short: 'Match', group: 'style', about: 'Colours from your other photo' };
+const lookById = (id) => (id === 'match' ? MATCH : LOOKS.find((l) => l.id === id));
 const LOOK_GROUPS = [...GROUPS, { id: 'mine', name: 'Presets' }];
 const EDIT_ICONS = {
   light: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
@@ -92,7 +97,7 @@ const els = {
   editGroups: $('editGroups'), sliders: $('sliders'), resetEdits: $('resetEdits'), frames: $('frames'),
   presetMenu: $('presetMenu'), presetMenuTitle: $('presetMenuTitle'), presetRename: $('presetRename'),
   presetUpdate: $('presetUpdate'), presetDelete: $('presetDelete'), presetCancel: $('presetCancel'),
-  stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'),
+  stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'), matchFile: $('matchFile'),
   open: $('open'), openCount: $('openCount'), save: $('save'), pick: $('pick'), photoStrip: $('photoStrip'),
   photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
   review: $('review'), reviewTitle: $('reviewTitle'), reviewGrid: $('reviewGrid'),
@@ -122,6 +127,7 @@ const state = {
   look: LOOKS[0],
   group: LOOKS[0].group,
   strength: 1,
+  match: null,
   ...USER_ZERO,
   grain: 0,
   grainSize: 0,
@@ -221,6 +227,8 @@ function params(look = state.look, overrides = {}) {
 function editParams(e, seed, overrides = {}) {
   const p = { ...e.look, seed };
   for (const k of PRESET_KEYS) p[k] = e[k] ?? USER_ZERO[k] ?? 0;
+  // Matching adapts to each photo: the preview's colours unless given.
+  if (p.match && preview) p.matchSrc = colourStats(preview);
   return { ...p, ...overrides };
 }
 
@@ -230,7 +238,7 @@ function editsOf(src) {
 
 // No film look, frame or stamp: the photo as it came.
 function originalEdits() {
-  return { look: ORIGINAL, strength: 1, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
+  return { look: ORIGINAL, strength: 1, match: null, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, ORIGINAL[k]])), frame: 'none', stamp: false };
 }
 
 // The starting edits before any photo is open: the photo as it came.
@@ -278,12 +286,24 @@ function buildLookTiles() {
     b.title = look.name;
     b.addEventListener('click', () => {
       state.look = look;
+      state.match = null;
       applyLookDefaults();
       syncControls();
       requestRender();
     });
     els.looks.append(b);
   }
+  // Match: pick another photo and take on its colours.
+  const m = tile('Match', 'style');
+  m.classList.add('add');
+  m.dataset.id = 'match';
+  const eye = document.createElement('div');
+  eye.className = 'add-icon';
+  eye.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="13" height="13" rx="2"/><path d="M3 15l4-4 3 3 2-2 4 4"/><path d="M19 8v8M16.5 13.5 19 16l2.5-2.5"/></svg>';
+  m.querySelector('canvas').replaceWith(eye);
+  m.setAttribute('aria-label', 'Match the colours of another photo');
+  m.addEventListener('click', () => els.matchFile.click());
+  els.looks.append(m);
   const add = tile('Save', 'mine');
   add.classList.add('add');
   const icon = document.createElement('div');
@@ -520,10 +540,10 @@ function presetOf(src, name, id = `p${Date.now().toString(36)}`) {
 
 // A preset's look and edits, filling anything it lacks with the defaults.
 function presetEdits(pr) {
-  const look = LOOKS.find((l) => l.id === pr.look) || ORIGINAL;
+  const look = lookById(pr.look) || ORIGINAL;
   const e = { look };
   for (const k of PRESET_KEYS) {
-    e[k] = pr[k] ?? (LOOK_DEFAULTS.includes(k) ? look[k] : k === 'strength' ? 1 : 0);
+    e[k] = pr[k] ?? (LOOK_DEFAULTS.includes(k) ? look[k] : k === 'strength' ? 1 : k === 'match' ? null : 0);
   }
   return e;
 }
@@ -621,6 +641,25 @@ function wire() {
   els.open.addEventListener('click', () => {
     staged = photos.slice();
     openReview();
+  });
+  els.matchFile.addEventListener('change', async () => {
+    const file = els.matchFile.files[0];
+    els.matchFile.value = '';
+    if (!file) return;
+    let im;
+    try {
+      im = await decode(file);
+      state.match = colourStats(im);
+    } catch (e) {
+      showError(`Couldn't open that photo. ${e.message || ''}`);
+      return;
+    } finally {
+      if (im) release(im);
+    }
+    state.look = MATCH;
+    applyLookDefaults();
+    syncControls();
+    requestRender();
   });
   els.file.addEventListener('change', () => {
     const files = [...els.file.files];
@@ -1196,7 +1235,7 @@ function renderThumbs() {
       p = editParams(presetEdits(pr), state.seed);
     } else {
       const look = LOOKS.find((l) => l.id === b.dataset.id);
-      p = params(look, { strength: 1, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])) });
+      p = params(look, { strength: 1, match: null, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])) });
     }
     engine.render(p, tw, th);
     const ctx = canvasEl.getContext('2d');
@@ -2111,7 +2150,8 @@ function develop(image, { date, seed, edits = editsOf(state), removals = [], cro
 
   let iw = Math.max(1, Math.round(r.w * s));
   let ih = Math.max(1, Math.round(r.h * s));
-  const got = engine.render(editParams(edits, seed, { geo: Crop.uvMap(sv, r, b), span: r.w / b.w }), iw, ih);
+  const matchSrc = edits.match ? colourStats(image) : null;
+  const got = engine.render(editParams(edits, seed, { geo: Crop.uvMap(sv, r, b), span: r.w / b.w, matchSrc }), iw, ih);
   iw = got.w;
   ih = got.h;
   const g = frameGeom(edits.frame, iw, ih);

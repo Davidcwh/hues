@@ -1,7 +1,8 @@
 // WebGL2 image pipeline: halation mask and local brightness -> blur ->
-// look grade -> the user's own edits (mixer, curve) -> vignette, leaks, dust + grain.
+// look grade (or match colours) -> the user's own edits (mixer, curve) -> vignette, leaks, dust + grain.
 
 import { curveTable, curveIsFlat, mixerIsFlat } from './tone.js';
+import { matchParams } from './match.js';
 
 const VS = `#version 300 es
 out vec2 vUv;
@@ -88,6 +89,49 @@ uniform vec2 uLeakB[2];
 uniform sampler2D uCurve;
 uniform float uCurveOn, uHslOn;
 uniform vec3 uHsl[8];
+// Match colours (match.js): a lightness map through five points, and colours
+// moved from this photo's casts to the reference's, their spread scaled by uMatchK.
+uniform float uMatchOn, uMatchK;
+uniform float uMatchX[5], uMatchY[5];
+uniform vec2 uMatchCast[6];
+
+vec3 lin2lab(vec3 c) {
+  vec3 lms = pow(max(mat3(0.4122214708, 0.2119034982, 0.0883024619,
+                          0.5363325363, 0.6806995451, 0.2817188376,
+                          0.0514459929, 0.1073969566, 0.6299787005) * c, 0.0), vec3(1.0 / 3.0));
+  return mat3(0.2104542553, 1.9779984951, 0.0259040371,
+              0.7936177850, -2.4285922050, 0.7827717662,
+              -0.0040720468, 0.4505937099, -0.8086757660) * lms;
+}
+vec3 lab2lin(vec3 c) {
+  vec3 lms = mat3(1.0, 1.0, 1.0,
+                  0.3963377774, -0.1055613458, -0.0894841775,
+                  0.2158037573, -0.0638541728, -1.2914855480) * c;
+  lms = lms * lms * lms;
+  return mat3(4.0767416621, -1.2684380046, -0.0041960863,
+              -3.3077115913, 2.6097574011, -0.7034186147,
+              0.2309699292, -0.3413193965, 1.7076147010) * lms;
+}
+vec3 matchColours(vec3 d) {
+  vec3 lab = lin2lab(toLin(clamp(d, 0.0, 1.0)));
+  float L = lab.x;
+  float t = clamp((L - uMatchX[1]) / max(uMatchX[3] - uMatchX[1], 0.05), 0.0, 1.0);
+  float ws = 1.0 - smoothstep(0.0, 0.5, t);
+  float wh = smoothstep(0.5, 1.0, t);
+  float wm = 1.0 - ws - wh;
+  vec2 from = uMatchCast[0] * ws + uMatchCast[1] * wm + uMatchCast[2] * wh;
+  vec2 to = uMatchCast[3] * ws + uMatchCast[4] * wm + uMatchCast[5] * wh;
+  vec2 ab = (lab.yz - from) * uMatchK + to;
+  float y = uMatchY[4];
+  for (int i = 0; i < 4; i++) {
+    if (L <= uMatchX[i + 1]) {
+      y = mix(uMatchY[i], uMatchY[i + 1], clamp((L - uMatchX[i]) / max(uMatchX[i + 1] - uMatchX[i], 1e-4), 0.0, 1.0));
+      break;
+    }
+  }
+  return clamp(toSrgb(max(lab2lin(vec3(y, ab)), 0.0)), 0.0, 1.0);
+}
+
 const float HUE_AT[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0, 360.0);
 
 vec3 rgb2hsv(vec3 c) {
@@ -233,6 +277,8 @@ void main() {
   l = luma(d);
   d = mix(vec3(l), d, uSat);
   d = uFade + d * (uWhite - uFade);
+
+  if (uMatchOn > 0.5) d = matchColours(d);
 
   vec3 c = mix(base, d, uStrength);
 
@@ -557,6 +603,14 @@ export class Engine {
     const hslOn = !mixerIsFlat(p.hsl);
     gl.uniform1f(u.uHslOn, hslOn ? 1 : 0);
     gl.uniform3fv(u['uHsl[0]'], hslOn ? p.hsl : new Float32Array(24));
+    const mt = p.match && p.matchSrc ? matchParams(p.matchSrc, p.match) : null;
+    gl.uniform1f(u.uMatchOn, mt ? 1 : 0);
+    if (mt) {
+      gl.uniform1f(u.uMatchK, mt.k);
+      gl.uniform1fv(u['uMatchX[0]'], mt.x);
+      gl.uniform1fv(u['uMatchY[0]'], mt.y);
+      gl.uniform2fv(u['uMatchCast[0]'], mt.cast);
+    }
     gl.uniform1f(u.uLeak, p.leak ?? 0);
     gl.uniform1f(u.uDust, p.dust ?? 0);
     const lk = leakParams((p.seed >>> 0) + (p.leakSeed || 0) * 7919);
