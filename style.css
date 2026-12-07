@@ -43,12 +43,18 @@ button.big { padding: 14px 28px; font-size: 17px; }
 button:active { opacity: 0.75; }
 [hidden] { display: none !important; }
 
+/* Sticky with a solid background: an iOS 26+ Home Screen app then gives the
+   top edge a solid colour instead of blurring the header under the status bar. */
 .top {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 8px 14px;
   min-height: 52px;
+  background: var(--bg);
 }
 .top h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: 0.02em; }
 .top .actions { display: flex; gap: 8px; }
