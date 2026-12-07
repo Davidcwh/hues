@@ -6,6 +6,7 @@ import * as Remove from './remove.js';
 import * as Crop from './crop.js';
 import * as Tone from './tone.js';
 import { colourStats } from './match.js';
+import { CarouselEditor, renderSlides, SLIDE_PX } from './carousel.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -98,7 +99,7 @@ const els = {
   presetMenu: $('presetMenu'), presetMenuTitle: $('presetMenuTitle'), presetRename: $('presetRename'),
   presetUpdate: $('presetUpdate'), presetDelete: $('presetDelete'), presetCancel: $('presetCancel'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'), matchFile: $('matchFile'),
-  open: $('open'), openCount: $('openCount'), save: $('save'), pick: $('pick'), photoStrip: $('photoStrip'),
+  open: $('open'), openCount: $('openCount'), save: $('save'), carOpen: $('carOpen'), pick: $('pick'), photoStrip: $('photoStrip'),
   photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
   review: $('review'), reviewTitle: $('reviewTitle'), reviewGrid: $('reviewGrid'),
   reviewAdd: $('reviewAdd'), reviewUse: $('reviewUse'), reviewCancel: $('reviewCancel'),
@@ -642,6 +643,7 @@ function wire() {
     staged = photos.slice();
     openReview();
   });
+  els.carOpen.addEventListener('click', () => carousel.open());
   els.matchFile.addEventListener('change', async () => {
     const file = els.matchFile.files[0];
     els.matchFile.value = '';
@@ -983,7 +985,7 @@ function clearPhotos() {
   dropSharp();
   viewport.reset();
   syncZoom();
-  for (const el of [els.view, els.controls, els.close, els.open, els.save, els.hint, els.stageBusy, els.toast]) el.hidden = true;
+  for (const el of [els.view, els.controls, els.close, els.open, els.save, els.carOpen, els.hint, els.stageBusy, els.toast]) el.hidden = true;
   els.empty.hidden = false;
   syncStrip();
 }
@@ -1127,6 +1129,7 @@ async function loadPhoto(id) {
     els.close.hidden = false;
     els.open.hidden = false;
     els.save.hidden = false;
+    els.carOpen.hidden = false;
     syncStrip();
     if (!loadPhoto.hinted) {
       loadPhoto.hinted = true;
@@ -2279,6 +2282,94 @@ function closeSheet() {
   els.resultGrid.innerHTML = '';
 }
 
+
+// ---------- carousel ----------
+
+const CAROUSEL_WORK = 1200; // px, each photo's longest side while laying out
+const carouselFull = new Map(); // photo id -> width of its full-size output, px
+const carousel = new CarouselEditor(
+  {
+    root: $('carousel'), close: $('carClose'), previewBtn: $('carPreview'), save: $('carSave'),
+    stage: $('carStage'), strip: $('carStrip'), less: $('carLess'), more: $('carMore'), count: $('carCount'),
+    shapes: $('carShapes'), colours: $('carColours'), border: $('carBorder'),
+    front: $('carFront'), remove: $('carRemove'), arrange: $('carArrange'),
+    view: $('carView'), slides: $('carSlides'), dots: $('carDots'), viewDone: $('carViewDone'),
+  },
+  { prepare: carouselPrepare, save: carouselSave },
+);
+
+// Runs fn on each open photo, decoded one at a time, with its own edits.
+async function withPhoto(p, fn) {
+  const isCurrent = p.id === currentId && img;
+  const im = isCurrent ? img : await decode(p.file);
+  try {
+    if (!p.date) p.date = await photoDate(p.file);
+    return fn(im, { date: p.date, seed: p.seed, edits: p.edits, removals: p.removals, crop: p.crop });
+  } finally {
+    if (!isCurrent) release(im);
+  }
+}
+
+// Every open photo, developed small, to lay out on the strip.
+async function carouselPrepare() {
+  if (!photos.length || !engine) return null;
+  saveEdits();
+  const list = [];
+  try {
+    for (const [i, p] of photos.entries()) {
+      setBusy(`Getting photos ready (${i + 1} of ${photos.length})…`);
+      await nextFrame();
+      await withPhoto(p, (im, opts) => {
+        const scale = Math.min(1, CAROUSEL_WORK / Math.max(im.naturalWidth, im.naturalHeight));
+        const { out, s } = develop(im, opts, scale);
+        carouselFull.set(p.id, out.width / s);
+        list.push({ id: p.id, canvas: out });
+      });
+    }
+    return list;
+  } catch (e) {
+    for (const x of list) x.canvas.width = x.canvas.height = 0;
+    showError(`Couldn't get the photos ready. ${e.message || ''}`);
+    return null;
+  } finally {
+    engine.setSource(preview);
+    requestRender();
+    setBusy(null);
+  }
+}
+
+// Develops each photo at the size it takes on the slides, then saves them in order.
+async function carouselSave(lay) {
+  const files = [];
+  const thumbs = [];
+  let n = 0;
+  try {
+    const slides = await renderSlides(lay, SLIDE_PX, async (it, pxW) => {
+      setBusy(`Developing photo ${++n} of ${lay.items.length}…`);
+      await nextFrame();
+      const p = photos.find((x) => x.id === it.id);
+      const out = await withPhoto(p, (im, opts) => develop(im, opts, Math.min(1, pxW / (carouselFull.get(p.id) || pxW))).out);
+      return { canvas: out, done: () => (out.width = out.height = 0) };
+    });
+    setBusy('Saving slides…');
+    const date = isoDate(new Date());
+    for (const [i, c] of slides.entries()) {
+      const blob = await toJpeg(c);
+      const t = canvas(240, Math.round((240 * c.height) / c.width));
+      t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+      thumbs.push(t.toDataURL('image/jpeg', 0.8));
+      t.width = t.height = c.width = c.height = 0;
+      files.push(new File([blob], `hues-carousel-${date}-${i + 1}.jpg`, { type: 'image/jpeg' }));
+    }
+    setOutput(files, thumbs);
+  } catch (e) {
+    showError(`Saving the carousel failed. ${e.message || ''}`);
+  } finally {
+    engine.setSource(preview);
+    requestRender();
+    setBusy(null);
+  }
+}
 
 // ---------- photo date ----------
 

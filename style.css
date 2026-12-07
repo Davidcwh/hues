@@ -560,3 +560,79 @@ button.danger { color: #ff8a73; }
 #mixerSliders .srow { padding-top: 0; }
 #mixerSliders .srow input[type="range"] { height: 28px; }
 #curveLayer { position: absolute; left: 0; top: 0; pointer-events: none; }
+
+/* ---------- carousel ---------- */
+.carousel {
+  position: fixed;
+  inset: 0;
+  z-index: 8; /* under the save sheet, so Done comes back here */
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.car-stage {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.car-strip { position: absolute; left: 0; top: 50%; overflow: hidden; box-shadow: 0 2px 18px rgba(0, 0, 0, 0.5); }
+.citem { position: absolute; cursor: grab; }
+.citem canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+.citem.on { outline: 2px solid var(--accent); outline-offset: 2px; z-index: 1; }
+.cseam { position: absolute; top: 0; bottom: 0; width: 0; border-left: 1px dashed rgba(255, 178, 92, 0.9); pointer-events: none; z-index: 2; }
+.cnum {
+  position: absolute;
+  top: 6px;
+  z-index: 2;
+  min-width: 18px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+  font-size: 11px;
+  text-align: center;
+  pointer-events: none;
+}
+.cguide { position: absolute; z-index: 3; pointer-events: none; background: #4fd1ff; }
+.cguide.v { top: 0; bottom: 0; width: 1px; }
+.cguide.h { left: 0; right: 0; height: 1px; }
+.car-panel { display: flex; flex-direction: column; gap: 10px; padding: 10px 14px 12px; border-top: 1px solid var(--line); }
+.car-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.car-row > .ghost { flex: 1; padding: 8px 6px; font-size: 14px; }
+.car-row button:disabled { opacity: 0.35; }
+.car-count { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.car-count span { min-width: 58px; text-align: center; }
+.car-count .icon-btn { width: 34px; height: 34px; font-size: 20px; line-height: 1; }
+.car-colours { display: flex; gap: 8px; overflow-x: auto; }
+.swatch { width: 30px; height: 30px; padding: 0; flex: 0 0 auto; border: 1px solid var(--line); }
+.swatch[aria-pressed="true"] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.car-view {
+  position: fixed;
+  inset: 0;
+  z-index: 9;
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: env(safe-area-inset-top) 0 calc(env(safe-area-inset-bottom) + 12px);
+}
+.car-slides {
+  width: min(100vw, 520px);
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+}
+.car-slides::-webkit-scrollbar { display: none; }
+.cslide { flex: 0 0 100%; scroll-snap-align: start; }
+.cslide canvas { display: block; width: 100%; height: auto; }
+.car-dots { display: flex; gap: 5px; }
+.car-dots span { width: 6px; height: 6px; border-radius: 50%; background: #555; }
+.car-dots span.on { background: var(--accent); }

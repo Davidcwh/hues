@@ -28,6 +28,7 @@
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 16l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
         <span>Photos</span><span id="openCount" class="count"></span>
       </button>
+      <button id="carOpen" class="ghost icon-btn car-open" type="button" hidden aria-label="Make an Instagram carousel"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="1.5" y="5" width="7" height="14" rx="1"/><rect x="8.5" y="5" width="7" height="14" rx="1"/><rect x="15.5" y="5" width="7" height="14" rx="1"/><path d="M4 15.5l4.5-4.5 4 3.5 4-5 5 5" stroke-linecap="round"/></svg></button>
       <button id="save" class="primary" hidden>Save</button>
     </div>
   </header>
@@ -149,6 +150,48 @@
         <button id="reviewUse" class="primary">Use</button>
       </div>
     </div>
+  </div>
+
+  <div id="carousel" class="carousel" hidden role="dialog" aria-modal="true" aria-label="Carousel">
+    <header class="top">
+      <div class="title">
+        <button id="carClose" class="ghost icon-btn" type="button" aria-label="Close carousel">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+        </button>
+        <h1>Carousel</h1>
+      </div>
+      <div class="actions">
+        <button id="carPreview" class="ghost" type="button">Preview</button>
+        <button id="carSave" class="primary" type="button">Save</button>
+      </div>
+    </header>
+    <div id="carStage" class="car-stage"><div id="carStrip" class="car-strip"></div></div>
+    <div class="car-panel">
+      <div class="car-row">
+        <div class="car-count">
+          <button id="carLess" class="ghost icon-btn" type="button" aria-label="Fewer slides">−</button>
+          <span id="carCount"></span>
+          <button id="carMore" class="ghost icon-btn" type="button" aria-label="More slides">+</button>
+        </div>
+        <div id="carShapes" class="seg" role="tablist" aria-label="Slide shape"></div>
+      </div>
+      <div class="car-row">
+        <div id="carColours" class="car-colours" aria-label="Background"></div>
+        <label class="switch"><input id="carBorder" type="checkbox"><span>Border</span></label>
+      </div>
+      <div class="car-row">
+        <button id="carFront" class="ghost" type="button">To front</button>
+        <button id="carRemove" class="ghost" type="button">Take out</button>
+        <button id="carArrange" class="ghost" type="button">Re-arrange</button>
+      </div>
+      <p class="note">Drag photos anywhere, across the lines too. Pinch a photo to resize it.</p>
+    </div>
+  </div>
+
+  <div id="carView" class="car-view" hidden role="dialog" aria-modal="true" aria-label="Carousel preview">
+    <div id="carSlides" class="car-slides"></div>
+    <div id="carDots" class="car-dots"></div>
+    <button id="carViewDone" class="ghost" type="button">Done</button>
   </div>
 
   <div id="saveChoice" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Save">
