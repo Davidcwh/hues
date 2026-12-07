@@ -96,7 +96,6 @@ main {
 
 #controls { padding-bottom: 6px; }
 
-#empty .fine { max-width: 300px; margin: 24px auto 0; font-size: 12px; opacity: 0.75; }
 
 .look-head {
   display: flex;
