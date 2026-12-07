@@ -246,9 +246,12 @@ export class CarouselEditor {
       ev.preventDefault();
       this.setScroll(this.scroll + (Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY));
     }, { passive: false });
-    addEventListener('resize', () => {
-      if (!e.root.hidden) this.layoutStrip();
-    });
+    // The stage changes size on rotation and when a side sheet opens on a wide screen.
+    new ResizeObserver(() => {
+      if (e.root.hidden) return;
+      this.layoutStrip();
+      this.liftToast();
+    }).observe(st);
   }
 
   snapshot() {
@@ -435,9 +438,15 @@ export class CarouselEditor {
   // Shows one sheet over the panel (Layers or Style), or none.
   showSheet(sheet) {
     for (const s of [this.els.layers, this.els.style]) s.hidden = s !== sheet;
-    // The Undo toast moves up to sit above the open sheet.
-    document.documentElement.style.setProperty('--sheet-h', `${sheet ? sheet.getBoundingClientRect().height : 0}px`);
+    this.liftToast();
     this.renderLayers();
+  }
+
+  // The Undo toast moves up to sit above an open bottom sheet (a side sheet,
+  // on a wide screen, leaves it alone: the CSS there ignores --sheet-h).
+  liftToast() {
+    const sheet = [this.els.layers, this.els.style].find((s) => !s.hidden);
+    document.documentElement.style.setProperty('--sheet-h', `${sheet ? sheet.getBoundingClientRect().height : 0}px`);
   }
 
   // One row per photo, front first: a thumbnail, the slides it's on and a
@@ -768,6 +777,7 @@ export class CarouselEditor {
   // The slides as Instagram shows them: one at a time, swiping across.
   async preview() {
     const e = this.els;
+    e.view.style.setProperty('--ar', this.lay.ratio);
     const w = Math.min(SLIDE_PX, Math.round(Math.min(innerWidth, 520) * (devicePixelRatio || 1)));
     const slides = await renderSlides(this.snapshot(), w, async (it) => ({ canvas: this.pics.get(it.id) }));
     e.slides.innerHTML = '';

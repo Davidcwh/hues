@@ -292,7 +292,7 @@ function buildLooks() {
     b.setAttribute('role', 'tab');
     b.addEventListener('click', () => {
       state.group = g.id;
-      els.looks.scrollLeft = 0;
+      els.looks.scrollLeft = els.looks.scrollTop = 0;
       syncControls();
     });
     els.groups.append(b);
@@ -645,11 +645,12 @@ function presetMenuAction(action) {
 }
 
 function refreshPresets() {
-  const scroll = els.looks.scrollLeft;
+  const { scrollLeft, scrollTop } = els.looks;
   buildLookTiles();
   syncControls();
   if (preview) renderThumbs();
-  els.looks.scrollLeft = scroll;
+  els.looks.scrollLeft = scrollLeft;
+  els.looks.scrollTop = scrollTop;
 }
 
 function wire() {
