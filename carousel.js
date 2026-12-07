@@ -215,9 +215,15 @@ export class CarouselEditor {
     for (const b of e.root.querySelectorAll('[data-layers]')) b.addEventListener('click', () => this.showLayers(true));
     e.layersDone.addEventListener('click', () => this.showLayers(false));
     e.arrange.addEventListener('click', () => {
+      const lay = this.snapshot();
       this.lay.items = autoLayout(this.all, this.lay.count, this.lay.ratio);
       this.sel = null;
       this.render();
+      this.host.toast('Photos laid out again', () => {
+        this.lay = lay;
+        this.sel = null;
+        this.layoutStrip();
+      });
     });
     e.previewBtn.addEventListener('click', () => this.preview());
     e.viewDone.addEventListener('click', () => {
