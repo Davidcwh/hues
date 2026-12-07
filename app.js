@@ -36,6 +36,8 @@ const EDIT_GROUPS = [
     { key: 'grain', label: 'Grain', ...up },
     { key: 'grainSize', label: 'Grain size', ...up },
     { key: 'halation', label: 'Halation', ...up },
+    { key: 'leak', label: 'Light leak', ...up, shuffle: true },
+    { key: 'dust', label: 'Dust', ...up },
   ] },
   { id: 'detail', name: 'Detail', tools: [
     { key: 'sharpen', label: 'Sharpen', ...up },
@@ -47,10 +49,11 @@ const TOOLS = EDIT_GROUPS.flatMap((g) => g.tools);
 const USER_ZERO = {
   userEv: 0, userContrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   userTemp: 0, userTint: 0, vibrance: 0, userSat: 0, clarity: 0, userFade: 0, sharpen: 0,
+  leakSeed: 0, // Shuffle's count: which light leak shows
 };
 const USER_KEYS = Object.keys(USER_ZERO);
 // Effects that start at the look's own value.
-const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette'];
+const LOOK_DEFAULTS = ['grain', 'grainSize', 'halation', 'vignette', 'leak', 'dust'];
 // What a custom preset keeps: the look and every edit, not frame or stamp.
 const PRESET_KEYS = ['strength', ...USER_KEYS, ...LOOK_DEFAULTS];
 // A photo's own edits (its date and grain pattern are kept separately).
@@ -65,6 +68,7 @@ const EDIT_ICONS = {
   remove: '<path d="M8.5 19.5h11"/><path d="M4.8 14.7l8.4-8.4a2 2 0 0 1 2.8 0l2.7 2.7a2 2 0 0 1 0 2.8l-7.3 7.3a2 2 0 0 1-1.4.6H8.4a2 2 0 0 1-1.4-.6l-2.2-2.2a1.5 1.5 0 0 1 0-2.2z"/><path d="M9.5 10l5.5 5.5"/>',
 };
 const PRESETS_KEY = 'hues.presets.v1';
+const SHUFFLE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 3.8c1.1 1.6 2.3 2.6 4.3 2.6H21"/><path d="M3 17h3.5c1.4 0 2.4-.5 3.2-1.3M14.3 8.3c.8-.8 1.8-1.3 3.2-1.3H21"/><path d="M18.5 4.5L21 7l-2.5 2.5M18.5 14.5L21 17l-2.5 2.5"/></svg>';
 const STRENGTH = { key: 'strength', min: 0, max: 1, fmt: pct };
 const RESET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -109,6 +113,8 @@ const state = {
   grainSize: 0,
   halation: 0,
   vignette: 0,
+  leak: 0,
+  dust: 0,
   seed: 1,
   frame: 'none',
   stamp: false,
@@ -335,11 +341,19 @@ function buildTools() {
       row.className = 'srow';
       row.dataset.key = t.key;
       row.dataset.group = g.id;
-      row.innerHTML = `<div class="shead"><span></span><button class="sreset" type="button">${RESET_ICON}</button><output></output></div>
+      row.innerHTML = `<div class="shead"><span></span>${t.shuffle ? `<button class="sshuffle" type="button">${SHUFFLE_ICON}</button>` : ''}<button class="sreset" type="button">${RESET_ICON}</button><output></output></div>
         <input type="range" min="${t.min}" max="${t.max}" step="${t.step}">`;
       row.querySelector('span').textContent = t.label;
       const input = row.querySelector('input');
       input.setAttribute('aria-label', t.label);
+      // Shuffle: a different light leak (it turns the leak on if it's off).
+      row.querySelector('.sshuffle')?.addEventListener('click', () => {
+        state.leakSeed = (state.leakSeed || 0) + 1;
+        if (!state[t.key]) state[t.key] = 0.5;
+        syncSlider(row, t);
+        requestRender();
+      });
+      row.querySelector('.sshuffle')?.setAttribute('aria-label', 'Shuffle the light leak');
       input.addEventListener('input', () => {
         state[t.key] = Number(input.value);
         syncSlider(row, t);
@@ -356,7 +370,7 @@ function buildTools() {
       // Double-tap the name or value to reset, as in Lightroom.
       let last = 0;
       row.querySelector('.shead').addEventListener('click', (e) => {
-        if (e.target.closest('.sreset')) return;
+        if (e.target.closest('.sreset, .sshuffle')) return;
         if (e.timeStamp - last < 350) reset();
         last = e.timeStamp;
       });
@@ -1149,7 +1163,7 @@ function renderThumbs() {
       p = editParams(presetEdits(pr), state.seed);
     } else {
       const look = LOOKS.find((l) => l.id === b.dataset.id);
-      p = params(look, { strength: 1, ...USER_ZERO, grain: look.grain, grainSize: look.grainSize, halation: look.halation, vignette: look.vignette });
+      p = params(look, { strength: 1, ...USER_ZERO, ...Object.fromEntries(LOOK_DEFAULTS.map((k) => [k, look[k]])) });
     }
     engine.render(p, tw, th);
     const ctx = canvasEl.getContext('2d');

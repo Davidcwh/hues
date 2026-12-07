@@ -32,6 +32,8 @@ const BASE = {
   grainSize: 0.4,
   halation: 0.1,
   vignette: 0.15,
+  leak: 0,
+  dust: 0,
 };
 
 export const GROUPS = [
@@ -311,6 +313,8 @@ const STYLES = [
     grainSize: 0.6,
     halation: 0.2,
     vignette: 0.45,
+    leak: 0.45,
+    dust: 0.3,
   },
   {
     id: 'low',
@@ -360,6 +364,8 @@ const STYLES = [
     grainSize: 0.5,
     halation: 0.15,
     vignette: 0.2,
+    leak: 0.3,
+    dust: 0.15,
   },
 ].map((l) => ({ ...l, group: 'style' }));
 

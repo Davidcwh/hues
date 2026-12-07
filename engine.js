@@ -75,6 +75,12 @@ uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
 uniform uint uSeed;
 // The user's edits (Edit tab), each -1..1 except fade and sharpen (0..1).
 uniform float uUserCon, uHi, uSh, uWh, uBl, uVib, uUserSat, uClar, uUserFade, uSharp, uSharpR;
+// Light leaks: two glows, each { edge 0..3 (top, right, bottom, left), place
+// along it 0..1, width, reach } and { warmth 0..1, strength }. Dust: specks
+// and a few scratches.
+uniform float uLeak, uDust;
+uniform vec4 uLeakA[2];
+uniform vec2 uLeakB[2];
 
 vec3 rolloff(vec3 x, float s) {
   vec3 over = max(x - s, 0.0);
@@ -109,6 +115,46 @@ float vnoise(vec2 x, uint c) {
 }
 float grainN(vec2 x, uint c) {
   return vnoise(x, c) * 0.75 + vnoise(x * 2.31 + 17.3, c + 7u) * 0.45;
+}
+float rnd01(ivec2 p, uint c) {
+  return float(hash(uvec3(uvec2(p), c + uSeed)) & 0xffffffu) / 16777215.0;
+}
+
+// p: position with the short side 1 long; W, H: the output's size in those units.
+// Returns the leak's colour and how strong it is at p.
+vec4 lightLeak(vec2 p, float W, float H) {
+  vec3 col = vec3(0.0);
+  float amt = 0.0;
+  for (int i = 0; i < 2; i++) {
+    vec4 a = uLeakA[i];
+    int e = int(a.x + 0.5);
+    float d = e == 0 ? p.y : e == 1 ? W - p.x : e == 2 ? H - p.y : p.x;
+    float t = e == 0 ? p.x : e == 1 ? p.y : e == 2 ? W - p.x : H - p.y;
+    float len = (e == 0 || e == 2) ? W : H;
+    float off = (t - a.y * len) / a.z;
+    float g = exp(-d / a.w) * exp(-off * off);
+    float hot = exp(-d / (a.w * 0.3));
+    vec3 tone = mix(vec3(0.95, 0.22, 0.05), vec3(1.0, 0.55, 0.14), uLeakB[i].x);
+    tone = mix(tone, vec3(1.0, 0.86, 0.62), hot * 0.7); // white-hot where it enters
+    col += tone * g * uLeakB[i].y;
+    amt += g * uLeakB[i].y;
+  }
+  return vec4(col / max(amt, 1e-4), amt);
+}
+
+// One layer of dust specks on a grid of cells, at most one speck per cell.
+// Returns how much speck covers p, and whether it's a dark one.
+vec2 dustLayer(vec2 p, float cell, float density, float px, uint c) {
+  ivec2 id = ivec2(floor(p / cell));
+  if (rnd01(id, c) > density) return vec2(0.0);
+  vec2 ctr = (vec2(id) + 0.25 + 0.5 * vec2(rnd01(id, c + 1u), rnd01(id, c + 2u))) * cell;
+  float r = cell * (0.015 + 0.065 * pow(rnd01(id, c + 3u), 3.0));
+  float ang = rnd01(id, c + 4u) * 6.2832;
+  vec2 ax = vec2(cos(ang), sin(ang));
+  float el = 1.0 + 1.5 * rnd01(id, c + 5u);
+  vec2 dv = p - ctr;
+  float dist = length(vec2(dot(dv, ax) / el, dot(dv, vec2(-ax.y, ax.x))));
+  return vec2(1.0 - smoothstep(r - px, r + px, dist), step(0.85, rnd01(id, c + 6u)));
 }
 
 void main() {
@@ -200,6 +246,41 @@ void main() {
   vec2 q = (vUv - 0.5) * vec2(aspect, 1.0);
   float r = length(q) / length(vec2(aspect, 1.0) * 0.5);
   c *= 1.0 - uVig * 0.8 * smoothstep(0.3, 1.05, r);
+
+  // Light leaks and dust sit on the film, so they're measured on the output.
+  vec2 top = vec2(vUv.x, 1.0 - vUv.y);
+  float shortSide = min(aspect, 1.0);
+  vec2 lp = vec2(top.x * aspect, top.y) / shortSide;
+  float LW = aspect / shortSide;
+  float LH = 1.0 / shortSide;
+  if (uLeak > 0.0) {
+    // Light added on top, and, where it's strong, the leak's own colour, so it
+    // shows on a bright sky too.
+    vec4 L = lightLeak(lp, LW, LH);
+    float a = clamp(L.a * uLeak * 1.4, 0.0, 1.0);
+    c = 1.0 - (1.0 - c) * (1.0 - L.rgb * a);
+    c = mix(c, L.rgb, a * a * 0.7);
+  }
+  if (uDust > 0.0) {
+    float px = 1.0 / min(uRes.x, uRes.y);
+    vec2 big = dustLayer(lp, 0.05, 0.12 * uDust, px, 300u);
+    vec2 small = dustLayer(lp + 0.37, 0.02, 0.05 * uDust, px, 400u);
+    float op = 0.55 + 0.4 * uDust;
+    c = mix(c, vec3(0.96, 0.95, 0.92), big.x * (1.0 - big.y) * op);
+    c = mix(c, vec3(0.05), big.x * big.y * op);
+    c = mix(c, vec3(0.94), small.x * (1.0 - small.y) * op * 0.8);
+    c = mix(c, vec3(0.06), small.x * small.y * op * 0.8);
+    // A few long, faint scratches, broken along their length.
+    for (int k = 0; k < 3; k++) {
+      if (rnd01(ivec2(k, 8), 500u) > uDust * 0.8) continue;
+      float x0 = rnd01(ivec2(k, 7), 500u);
+      float x = x0 * LW + 0.004 * sin(lp.y * 9.0 + x0 * 40.0);
+      float w = 0.0005 + 0.0007 * rnd01(ivec2(k, 9), 500u);
+      float on = smoothstep(0.1, 0.5, vnoise(vec2(lp.y * 3.0, float(k) * 13.0), 600u));
+      float a = (1.0 - smoothstep(w - px, w + px, abs(lp.x - x))) * on;
+      c = mix(c, vec3(0.93), a * 0.45 * (0.5 + 0.5 * uDust));
+    }
+  }
 
   if (uGrain > 0.0) {
     float shortSide = min(uRes.x, uRes.y);
@@ -410,12 +491,37 @@ export class Engine {
     gl.uniform1f(u.uClar, p.clarity ?? 0);
     gl.uniform1f(u.uUserFade, p.userFade ?? 0);
     gl.uniform1f(u.uSharp, p.sharpen ?? 0);
+    gl.uniform1f(u.uLeak, p.leak ?? 0);
+    gl.uniform1f(u.uDust, p.dust ?? 0);
+    const lk = leakParams((p.seed >>> 0) + (p.leakSeed || 0) * 7919);
+    gl.uniform4fv(u['uLeakA[0]'], lk.a);
+    gl.uniform2fv(u['uLeakB[0]'], lk.b);
     // About 1/1500 of the short side, at least a pixel, so it looks alike
     // in the preview and the saved photo.
     gl.uniform1f(u.uSharpR, Math.max(1, Math.min(w, h) / 1500));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { w, h };
   }
+}
+
+// Where a photo's light leaks fall, from its seed: a main glow on one edge
+// and, often, a fainter one on another.
+function leakParams(seed) {
+  let s = (seed ^ 0x9e3779b9) >>> 0;
+  const r = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const e0 = Math.floor(r() * 4);
+  const e1 = (e0 + 1 + Math.floor(r() * 3)) % 4;
+  const second = r() < 0.6 ? 0.25 + 0.35 * r() : 0;
+  return {
+    a: [e0, 0.15 + 0.7 * r(), 0.3 + 0.45 * r(), 0.14 + 0.3 * r(), e1, 0.1 + 0.8 * r(), 0.2 + 0.3 * r(), 0.08 + 0.18 * r()],
+    b: [r(), 1, r(), second],
+  };
 }
 
 // temp: -1 (cool) .. 1 (warm); tint: -1 (green) .. 1 (magenta). Linear-light gains.

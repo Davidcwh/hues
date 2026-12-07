@@ -527,3 +527,4 @@ button.danger { color: #ff8a73; }
 }
 #cropSliders .srow { padding-top: 0; }
 #cropSliders .srow input[type="range"] { height: 28px; }
+.sshuffle { width: 30px; height: 24px; padding: 0; display: grid; place-items: center; color: var(--muted); }
