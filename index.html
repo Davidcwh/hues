@@ -173,18 +173,10 @@
       </div>
     </div>
     <div class="car-panel">
-      <div class="car-row">
-        <span id="carCount" class="car-count"></span>
-        <div id="carShapes" class="seg" role="tablist" aria-label="Slide shape"></div>
-      </div>
-      <div class="car-row">
-        <div id="carColours" class="car-colours" aria-label="Background"></div>
-        <label class="switch"><input id="carBorder" type="checkbox"><span>Border</span></label>
-      </div>
       <div id="carActsAll" class="car-row">
         <button id="carAdd" class="ghost" type="button">Add photos</button>
-        <button id="carArrange" class="ghost" type="button">Auto layout</button>
         <button class="ghost" type="button" data-layers>Layers</button>
+        <button class="ghost" type="button" data-style>Style</button>
       </div>
       <div id="carActsSel" class="car-row" hidden>
         <button id="carDone" class="ghost" type="button">Done</button>
@@ -193,7 +185,24 @@
         <button class="ghost" type="button" data-layers>Layers</button>
       </div>
     </div>
-    <div id="carLayers" class="car-layers" hidden role="dialog" aria-label="Layers">
+    <div id="carStyle" class="car-sheet" hidden role="dialog" aria-label="Style">
+      <div class="car-layers-head">
+        <div><strong>Style</strong><span>Shape, background and layout for every slide.</span></div>
+        <button id="carStyleDone" class="ghost" type="button">Done</button>
+      </div>
+      <div class="car-style-body">
+        <div class="car-row">
+          <span id="carCount" class="car-count"></span>
+          <div id="carShapes" class="seg" role="tablist" aria-label="Slide shape"></div>
+        </div>
+        <div class="car-row">
+          <div id="carColours" class="car-colours" aria-label="Background"></div>
+          <label class="switch"><input id="carBorder" type="checkbox"><span>Border</span></label>
+        </div>
+        <button id="carArrange" class="ghost car-wide" type="button">Auto layout</button>
+      </div>
+    </div>
+    <div id="carLayers" class="car-sheet car-layers" hidden role="dialog" aria-label="Layers">
       <div class="car-layers-head">
         <div><strong>Layers</strong><span>Top is in front. Drag ≡ to move.</span></div>
         <button id="carLayersDone" class="ghost" type="button">Done</button>

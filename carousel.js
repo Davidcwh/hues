@@ -145,7 +145,7 @@ export class CarouselEditor {
   // Ends the carousel.
   end() {
     this.els.root.hidden = true;
-    this.els.layers.hidden = true;
+    this.showSheet(null);
     this.els.view.hidden = true;
     this.els.strip.innerHTML = '';
     this.pics = new Map();
@@ -214,8 +214,10 @@ export class CarouselEditor {
     e.remove.addEventListener('click', () => {
       if (this.sel) this.takeOut([this.sel], 'Photo removed from the carousel');
     });
-    for (const b of e.root.querySelectorAll('[data-layers]')) b.addEventListener('click', () => this.showLayers(true));
-    e.layersDone.addEventListener('click', () => this.showLayers(false));
+    for (const b of e.root.querySelectorAll('[data-layers]')) b.addEventListener('click', () => this.showSheet(e.layers));
+    for (const b of e.root.querySelectorAll('[data-style]')) b.addEventListener('click', () => this.showSheet(e.style));
+    e.layersDone.addEventListener('click', () => this.showSheet(null));
+    e.styleDone.addEventListener('click', () => this.showSheet(null));
     e.arrange.addEventListener('click', () => {
       const lay = this.snapshot();
       this.lay.items = autoLayout(this.all, this.lay.count, this.lay.ratio);
@@ -429,9 +431,10 @@ export class CarouselEditor {
 
   // ---------- layers ----------
 
-  showLayers(on) {
-    this.els.layers.hidden = !on;
-    if (on) this.renderLayers();
+  // Shows one sheet over the panel (Layers or Style), or none.
+  showSheet(sheet) {
+    for (const s of [this.els.layers, this.els.style]) s.hidden = s !== sheet;
+    this.renderLayers();
   }
 
   // One row per photo, front first: a thumbnail, the slides it's on and a

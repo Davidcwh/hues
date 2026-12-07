@@ -638,14 +638,14 @@ button.danger { color: #ff8a73; }
 .car-row > .ghost { flex: 1; padding: 8px 6px; font-size: 14px; }
 .car-row button:disabled { opacity: 0.35; }
 .car-count { font-size: 14px; color: var(--muted); }
-/* Layers: a sheet over the panel, low enough to leave the strip in view. */
-.car-layers {
+/* Layers and Style: sheets over the panel, low enough to leave the strip in view. */
+.car-sheet {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 6;
-  height: min(340px, 48%);
+  max-height: min(340px, 48%);
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -654,6 +654,9 @@ button.danger { color: #ff8a73; }
   padding: 10px 14px calc(env(safe-area-inset-bottom) + 10px);
   box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.4);
 }
+.car-layers { height: min(340px, 48%); }
+.car-style-body { display: flex; flex-direction: column; gap: 14px; padding: 4px 0 6px; }
+.car-wide { width: 100%; padding: 10px; }
 .car-layers-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 8px; }
 .car-layers-head strong { display: block; font-size: 16px; }
 .car-layers-head span { font-size: 12px; color: var(--muted); }

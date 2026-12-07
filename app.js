@@ -2328,6 +2328,7 @@ const carousel = new CarouselEditor(
     shapes: $('carShapes'), colours: $('carColours'), border: $('carBorder'),
     add: $('carAdd'), arrange: $('carArrange'), edit: $('carEdit'), remove: $('carRemove'), done: $('carDone'),
     actsAll: $('carActsAll'), actsSel: $('carActsSel'), layers: $('carLayers'), layerList: $('carLayerList'), layersDone: $('carLayersDone'),
+    style: $('carStyle'), styleDone: $('carStyleDone'),
     view: $('carView'), slides: $('carSlides'), dots: $('carDots'), viewDone: $('carViewDone'),
   },
   {
