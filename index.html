@@ -38,6 +38,7 @@
       <canvas id="detail" aria-hidden="true" hidden></canvas>
       <canvas id="brushLayer" aria-hidden="true" hidden></canvas>
       <canvas id="cropLayer" aria-hidden="true" hidden></canvas>
+      <canvas id="curveLayer" aria-hidden="true" hidden></canvas>
       <div id="empty">
         <button id="pick" class="primary big pick">Choose photos</button>
         <p>Film looks, grain and frames.<br>Your photos stay on this phone.</p>
@@ -71,11 +72,26 @@
       </section>
 
       <section id="panel-edit" class="panel" hidden>
-        <div class="edit-head">
+        <div id="editHead" class="edit-head">
           <div id="editGroups" class="seg" role="tablist" aria-label="Edit groups"></div>
           <button id="resetEdits" class="reset-edits" type="button" aria-label="Reset edits"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg><span>Reset</span></button>
         </div>
         <div id="sliders" class="sliders"></div>
+        <div id="curvePanel" class="tool-panel" hidden>
+          <div class="tool-head">
+            <button id="curveDone" class="done-btn" type="button">Done</button>
+            <div id="curveChannels" class="seg" role="tablist" aria-label="Curve channel"></div>
+            <button id="curveReset" class="ghost small-btn" type="button">Reset</button>
+          </div>
+          <p class="remove-note">Drag the line on the photo. Tap it to add a point; drag a point off the top or bottom to take it away.</p>
+        </div>
+        <div id="mixerPanel" class="tool-panel" hidden>
+          <div class="tool-head">
+            <button id="mixerDone" class="done-btn" type="button">Done</button>
+            <div id="mixerHues" class="hue-row" role="tablist" aria-label="Colour"></div>
+          </div>
+          <div id="mixerSliders" class="sliders"></div>
+        </div>
         <div id="removePanel" class="remove-panel" hidden>
           <p id="removeNote" class="remove-note"></p>
           <div class="srow">

@@ -4,6 +4,7 @@ import { FRAMES, THREE_TWO, frameGeom, compose, filmInfo } from './frame.js';
 import { Viewport } from './zoom.js';
 import * as Remove from './remove.js';
 import * as Crop from './crop.js';
+import * as Tone from './tone.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -50,6 +51,8 @@ const USER_ZERO = {
   userEv: 0, userContrast: 0, highlights: 0, shadows: 0, whites: 0, blacks: 0,
   userTemp: 0, userTint: 0, vibrance: 0, userSat: 0, clarity: 0, userFade: 0, sharpen: 0,
   leakSeed: 0, // Shuffle's count: which light leak shows
+  curve: null, // tone curve points per channel (tone.js), null = straight
+  hsl: null, // colour mixer: 24 numbers (tone.js), null = untouched
 };
 const USER_KEYS = Object.keys(USER_ZERO);
 // Effects that start at the look's own value.
@@ -68,6 +71,14 @@ const EDIT_ICONS = {
   remove: '<path d="M8.5 19.5h11"/><path d="M4.8 14.7l8.4-8.4a2 2 0 0 1 2.8 0l2.7 2.7a2 2 0 0 1 0 2.8l-7.3 7.3a2 2 0 0 1-1.4.6H8.4a2 2 0 0 1-1.4-.6l-2.2-2.2a1.5 1.5 0 0 1 0-2.2z"/><path d="M9.5 10l5.5 5.5"/>',
 };
 const PRESETS_KEY = 'hues.presets.v1';
+const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>';
+// The colour mixer's sliders, for the chosen colour.
+const MIXER_TOOLS = [
+  { key: 0, label: 'Hue', ...both },
+  { key: 1, label: 'Saturation', ...both },
+  { key: 2, label: 'Luminance', ...both },
+];
+
 const SHUFFLE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h3.5c2 0 3.2 1 4.3 2.6l2.4 3.8c1.1 1.6 2.3 2.6 4.3 2.6H21"/><path d="M3 17h3.5c1.4 0 2.4-.5 3.2-1.3M14.3 8.3c.8-.8 1.8-1.3 3.2-1.3H21"/><path d="M18.5 4.5L21 7l-2.5 2.5M18.5 14.5L21 17l-2.5 2.5"/></svg>';
 const STRENGTH = { key: 'strength', min: 0, max: 1, fmt: pct };
 const RESET_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M4 4v4.5h4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -92,6 +103,9 @@ const els = {
   busy: $('busy'), busyText: $('busyText'), error: $('error'),
   removePanel: $('removePanel'), removeNote: $('removeNote'), brushSize: $('brushSize'), brushValue: $('brushValue'),
   removeUndo: $('removeUndo'), removeClear: $('removeClear'), brushLayer: $('brushLayer'),
+  editHead: $('editHead'), curvePanel: $('curvePanel'), curveDone: $('curveDone'), curveChannels: $('curveChannels'),
+  curveReset: $('curveReset'), curveLayer: $('curveLayer'), mixerPanel: $('mixerPanel'), mixerDone: $('mixerDone'),
+  mixerHues: $('mixerHues'), mixerSliders: $('mixerSliders'),
   aspects: $('aspects'), cropRotate: $('cropRotate'), cropReset: $('cropReset'), cropSliders: $('cropSliders'), cropLayer: $('cropLayer'),
 };
 
@@ -120,6 +134,9 @@ const state = {
   stamp: false,
   date: '',
   editGroup: 'light',
+  editTool: null, // 'curve' or 'mixer' while one is open
+  curveChannel: 'rgb',
+  mixerHue: 0,
   tab: 'looks',
   compare: false,
 };
@@ -135,6 +152,7 @@ let photos = []; // { id, file, thumb, date, seed, edits, failed, removals, crop
 const FEATHER = 4; // px (of the 512 px patch) of soft edge around a removal
 let stroke = null; // the Remove stroke being painted: { pts, r, screen, t, moved }
 let cropDrag = null; // the crop box being moved or resized: { kind, p0, r }
+let curveDrag = null; // the curve point being dragged: { i, gone }
 let removing = false; // true while the model works
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
@@ -161,19 +179,20 @@ const viewport = new Viewport(els.stage, {
   onSettle: scheduleSharp,
   // One finger paints a Remove stroke, or moves the crop box.
   paint: {
-    active: () => removeActive() || cropActive(),
-    start: (p) => (state.tab === 'crop' ? cropDragStart(p) : strokeStart(p)),
-    move: (p) => (state.tab === 'crop' ? cropDragMove(p) : strokeMove(p)),
-    end: () => (state.tab === 'crop' ? cropDragEnd() : strokeEnd()),
-    cancel: () => (state.tab === 'crop' ? cropDragEnd() : strokeCancel()),
+    active: () => removeActive() || cropActive() || curveActive(),
+    start: (p) => (state.tab === 'crop' ? cropDragStart(p) : curveActive() ? curveStart(p) : strokeStart(p)),
+    move: (p) => (state.tab === 'crop' ? cropDragMove(p) : curveActive() ? curveMove(p) : strokeMove(p)),
+    end: () => (state.tab === 'crop' ? cropDragEnd() : curveActive() ? curveEnd() : strokeEnd()),
+    cancel: () => (state.tab === 'crop' ? cropDragEnd() : curveActive() ? curveEnd() : strokeCancel()),
   },
-  // No zooming while cropping: the whole photo shows, with the box on it.
-  locked: () => state.tab === 'crop',
+  // No zooming while cropping or drawing the curve: the whole photo shows.
+  locked: () => state.tab === 'crop' || curveActive(),
 });
 
 let presets = loadPresets();
 buildLooks();
 buildTools();
+buildToneTools();
 buildCrop();
 buildFrames();
 wire();
@@ -451,15 +470,20 @@ function syncControls() {
     b.setAttribute('aria-selected', String(b.dataset.group === state.editGroup));
   }
   const removing = state.editGroup === 'remove';
-  els.sliders.hidden = removing;
-  els.removePanel.hidden = !removing;
+  const tool = state.editTool;
+  els.editHead.hidden = Boolean(tool);
+  els.curvePanel.hidden = tool !== 'curve';
+  els.mixerPanel.hidden = tool !== 'mixer';
+  els.sliders.hidden = removing || Boolean(tool);
+  els.removePanel.hidden = !removing || Boolean(tool);
   // Kept in place but hidden, so the group buttons don't move.
   els.resetEdits.style.visibility = removing ? 'hidden' : '';
   syncRemove();
   for (const row of els.sliders.children) {
     row.hidden = row.dataset.group !== state.editGroup;
-    syncSlider(row, TOOLS.find((t) => t.key === row.dataset.key));
+    if (row.dataset.key) syncSlider(row, TOOLS.find((t) => t.key === row.dataset.key));
   }
+  syncToneTools();
   for (const b of els.frames.children) {
     b.setAttribute('aria-pressed', String(b.dataset.id === state.frame));
   }
@@ -506,7 +530,14 @@ function presetEdits(pr) {
 
 function matchesState(pr) {
   if (pr.look !== state.look.id) return false;
-  return PRESET_KEYS.every((k) => Math.abs((pr[k] ?? 0) - state[k]) < 1e-6);
+  return PRESET_KEYS.every((k) => same(pr[k], state[k]));
+}
+
+// Two setting values alike: numbers within a hair, curves and mixers by content.
+function same(a, b) {
+  if (!a && !b) return true;
+  if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) < 1e-6;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 function savePreset() {
@@ -644,6 +675,7 @@ function wire() {
       const was = state.tab;
       state.tab = tab.dataset.tab;
       els.hint.hidden = true;
+      if (state.editTool) closeTool();
       syncRemove();
       // The Crop tab shows the whole turned photo, unzoomed, with the box on it.
       if ((was === 'crop') !== (state.tab === 'crop')) {
@@ -1142,6 +1174,7 @@ function renderPreview() {
   viewBase = { x: (box.width - cssW) / 2, y: (box.height - cssH) / 2, w: cssW, h: cssH };
   viewport.clamp();
   if (cropping) drawCropLayer();
+  drawCurveLayer();
   if (viewport.zoomed) {
     drawDetail();
     scheduleSharp();
@@ -1579,6 +1612,273 @@ function clearRemovals() {
   setRemovals(p, []);
   undoFn = () => setRemovals(p, list);
   showToast(list.length === 1 ? 'Removal cleared' : `${list.length} removals cleared`);
+}
+
+// ---------- tone curve and colour mixer ----------
+
+function buildToneTools() {
+  // Openers at the top of Light (curve) and Color (mixer).
+  for (const [group, tool, label] of [['light', 'curve', 'Tone curve'], ['color', 'mixer', 'Colour mixer']]) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'tool-open';
+    b.dataset.group = group;
+    b.dataset.tool = tool;
+    b.innerHTML = `<span></span><span class="tool-state"></span>${CHEVRON}`;
+    b.querySelector('span').textContent = label;
+    b.addEventListener('click', () => openTool(tool));
+    els.sliders.insertBefore(b, els.sliders.querySelector(`[data-group="${group}"]`));
+  }
+  for (const c of Tone.CHANNELS) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = c.name;
+    b.dataset.id = c.id;
+    b.setAttribute('role', 'tab');
+    b.addEventListener('click', () => {
+      state.curveChannel = c.id;
+      syncToneTools();
+      drawCurveLayer();
+    });
+    els.curveChannels.append(b);
+  }
+  els.curveDone.addEventListener('click', closeTool);
+  els.mixerDone.addEventListener('click', closeTool);
+  els.curveReset.addEventListener('click', () => {
+    if (!state.curve) return;
+    const was = state.curve;
+    setCurve(null);
+    undoFn = () => setCurve(was);
+    showToast('Curve reset');
+  });
+  Tone.HUES.forEach((h, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-label', h.name);
+    b.innerHTML = `<span style="background:${h.css}"></span>`;
+    b.addEventListener('click', () => {
+      state.mixerHue = i;
+      syncToneTools();
+    });
+    els.mixerHues.append(b);
+  });
+  for (const t of MIXER_TOOLS) {
+    const row = document.createElement('div');
+    row.className = 'srow';
+    row.dataset.key = t.key;
+    row.innerHTML = `<div class="shead"><span></span><button class="sreset" type="button">${RESET_ICON}</button><output></output></div>
+      <input type="range" min="${t.min}" max="${t.max}" step="${t.step}">`;
+    row.querySelector('span').textContent = t.label;
+    const input = row.querySelector('input');
+    input.setAttribute('aria-label', t.label);
+    const set = (v) => {
+      const hsl = Array.from(state.hsl || new Array(24).fill(0));
+      hsl[state.mixerHue * 3 + t.key] = v;
+      state.hsl = Tone.mixerIsFlat(hsl) ? null : hsl;
+      syncToneTools();
+      requestRender();
+    };
+    input.addEventListener('input', () => set(Number(input.value)));
+    row.querySelector('.sreset').setAttribute('aria-label', `Reset ${t.label}`);
+    row.querySelector('.sreset').addEventListener('click', () => set(0));
+    let last = 0;
+    row.querySelector('.shead').addEventListener('click', (e) => {
+      if (e.target.closest('.sreset')) return;
+      if (e.timeStamp - last < 350) set(0);
+      last = e.timeStamp;
+    });
+    els.mixerSliders.append(row);
+  }
+}
+
+function openTool(tool) {
+  state.editTool = tool;
+  if (tool === 'curve') {
+    viewport.reset();
+    syncZoom();
+  }
+  syncControls();
+  requestRender();
+}
+
+function closeTool() {
+  state.editTool = null;
+  curveDrag = null;
+  els.curveLayer.hidden = true;
+  syncControls();
+  requestRender();
+}
+
+function syncToneTools() {
+  for (const b of els.sliders.querySelectorAll('.tool-open')) {
+    const edited = b.dataset.tool === 'curve' ? !Tone.curveIsFlat(state.curve) : !Tone.mixerIsFlat(state.hsl);
+    b.querySelector('.tool-state').textContent = edited ? 'Edited' : '';
+  }
+  for (const b of els.curveChannels.children) b.setAttribute('aria-selected', String(b.dataset.id === state.curveChannel));
+  els.curveReset.disabled = Tone.curveIsFlat(state.curve);
+  const hsl = state.hsl || [];
+  [...els.mixerHues.children].forEach((b, i) => {
+    b.setAttribute('aria-selected', String(i === state.mixerHue));
+    b.classList.toggle('changed', Boolean(hsl[i * 3] || hsl[i * 3 + 1] || hsl[i * 3 + 2]));
+  });
+  for (const row of els.mixerSliders.children) {
+    const t = MIXER_TOOLS[Number(row.dataset.key)];
+    syncSlider(row, t, hsl[state.mixerHue * 3 + t.key] || 0, 0);
+  }
+}
+
+function setCurve(curve) {
+  state.curve = Tone.curveIsFlat(curve) ? null : curve;
+  syncToneTools();
+  requestRender();
+}
+
+function curveActive() {
+  return state.tab === 'edit' && state.editTool === 'curve' && Boolean(img);
+}
+
+function curvePoints() {
+  return (state.curve?.[state.curveChannel] || Tone.STRAIGHT).map((q) => q.slice());
+}
+
+// Curve space (0..1, y up) over the photo on screen, and back.
+function curveAt(pt) {
+  const b = photoBox();
+  return { x: (pt.x - b.x) / b.w, y: 1 - (pt.y - b.y) / b.h };
+}
+
+function curveScreen(x, y) {
+  const b = photoBox();
+  return { x: b.x + x * b.w, y: b.y + (1 - y) * b.h };
+}
+
+// A finger on a point drags it; anywhere else adds a point on the line there.
+function curveStart(pt) {
+  if (!photoBox()) return;
+  const pts = curvePoints();
+  let i = -1;
+  let best = 30;
+  pts.forEach(([x, y], j) => {
+    const s = curveScreen(x, y);
+    const d = Math.hypot(s.x - pt.x, s.y - pt.y);
+    if (d < best) {
+      best = d;
+      i = j;
+    }
+  });
+  if (i < 0) {
+    const q = curveAt(pt);
+    const x = Math.min(0.98, Math.max(0.02, q.x));
+    if (pts.some((p) => Math.abs(p[0] - x) < 0.03)) return;
+    pts.push([x, Tone.spline(pts)(x)]);
+    pts.sort((a, b) => a[0] - b[0]);
+    i = pts.findIndex((p) => p[0] === x);
+    setChannel(pts);
+  }
+  curveDrag = { i, gone: false };
+  drawCurveLayer();
+}
+
+function curveMove(pt) {
+  if (!curveDrag) return;
+  const pts = curvePoints();
+  const { i } = curveDrag;
+  const q = curveAt(pt);
+  const end = i === 0 || i === pts.length - 1;
+  // A middle point dragged well off the top or bottom goes.
+  curveDrag.gone = !end && (q.y > 1.15 || q.y < -0.15);
+  const y = Math.min(1, Math.max(0, q.y));
+  const x = end ? pts[i][0] : Math.min(pts[i + 1][0] - 0.02, Math.max(pts[i - 1][0] + 0.02, q.x));
+  pts[i] = [x, y];
+  setChannel(pts);
+}
+
+function curveEnd() {
+  if (!curveDrag) return;
+  const { i, gone } = curveDrag;
+  curveDrag = null;
+  if (gone) {
+    const pts = curvePoints();
+    pts.splice(i, 1);
+    setChannel(pts);
+  }
+  drawCurveLayer();
+}
+
+function setChannel(pts) {
+  setCurve({ ...(state.curve || {}), [state.curveChannel]: Tone.isStraight(pts) ? undefined : pts });
+}
+
+// The curve over the photo: a grid, the other channels faintly, this one with its points.
+function drawCurveLayer() {
+  const c = els.curveLayer;
+  const b = curveActive() && photoBox();
+  if (!b) {
+    c.hidden = true;
+    return;
+  }
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const W = els.stage.clientWidth;
+  const H = els.stage.clientHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+    c.width = Math.round(W * dpr);
+    c.height = Math.round(H * dpr);
+    c.style.width = `${W}px`;
+    c.style.height = `${H}px`;
+  }
+  c.hidden = false;
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  g.fillStyle = 'rgba(10, 8, 7, 0.28)';
+  g.fillRect(b.x, b.y, b.w, b.h);
+  g.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+  g.lineWidth = 1;
+  g.beginPath();
+  for (const f of [0.25, 0.5, 0.75]) {
+    g.moveTo(b.x + b.w * f, b.y);
+    g.lineTo(b.x + b.w * f, b.y + b.h);
+    g.moveTo(b.x, b.y + b.h * f);
+    g.lineTo(b.x + b.w, b.y + b.h * f);
+  }
+  g.moveTo(b.x, b.y + b.h);
+  g.lineTo(b.x + b.w, b.y);
+  g.stroke();
+  g.strokeRect(b.x, b.y, b.w, b.h);
+  const line = (pts, css, width) => {
+    const f = Tone.spline(pts);
+    g.strokeStyle = css;
+    g.lineWidth = width;
+    g.beginPath();
+    for (let k = 0; k <= 100; k++) {
+      const s = curveScreen(k / 100, Math.min(1, Math.max(0, f(k / 100))));
+      if (k) g.lineTo(s.x, s.y);
+      else g.moveTo(s.x, s.y);
+    }
+    g.stroke();
+  };
+  g.globalAlpha = 0.35;
+  for (const ch of Tone.CHANNELS) {
+    if (ch.id !== state.curveChannel && !Tone.isStraight(state.curve?.[ch.id])) line(state.curve[ch.id], ch.css, 1.5);
+  }
+  g.globalAlpha = 1;
+  const ch = Tone.CHANNELS.find((x) => x.id === state.curveChannel);
+  const pts = curvePoints();
+  line(pts, ch.css, 2);
+  pts.forEach(([x, y], i) => {
+    const s = curveScreen(x, y);
+    const gone = curveDrag && curveDrag.i === i && curveDrag.gone;
+    g.globalAlpha = gone ? 0.3 : 1;
+    g.fillStyle = curveDrag && curveDrag.i === i ? ch.css : '#14110f';
+    g.strokeStyle = ch.css;
+    g.lineWidth = 2;
+    g.beginPath();
+    g.arc(s.x, s.y, 7, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+  });
+  g.globalAlpha = 1;
 }
 
 // ---------- crop ----------

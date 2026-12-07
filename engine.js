@@ -1,5 +1,7 @@
 // WebGL2 image pipeline: halation mask and local brightness -> blur ->
-// look grade -> the user's own edits -> vignette + grain.
+// look grade -> the user's own edits (mixer, curve) -> vignette, leaks, dust + grain.
+
+import { curveTable, curveIsFlat, mixerIsFlat } from './tone.js';
 
 const VS = `#version 300 es
 out vec2 vUv;
@@ -81,6 +83,34 @@ uniform float uUserCon, uHi, uSh, uWh, uBl, uVib, uUserSat, uClar, uUserFade, uS
 uniform float uLeak, uDust;
 uniform vec4 uLeakA[2];
 uniform vec2 uLeakB[2];
+// Tone curve as a 256 x 1 table; colour mixer as hue, saturation and
+// luminance shifts for 8 colours.
+uniform sampler2D uCurve;
+uniform float uCurveOn, uHslOn;
+uniform vec3 uHsl[8];
+const float HUE_AT[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0, 360.0);
+
+vec3 rgb2hsv(vec3 c) {
+  vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
+  vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+  vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+  float d = q.x - min(q.w, q.y);
+  return vec3(abs(q.z + (q.w - q.y) / (6.0 * d + 1e-10)), d / (q.x + 1e-10), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+// The mixer's shifts at a hue (degrees), blended between the two nearest colours.
+vec3 hueShifts(float h) {
+  for (int i = 0; i < 8; i++) {
+    if (h <= HUE_AT[i + 1]) {
+      float t = (h - HUE_AT[i]) / (HUE_AT[i + 1] - HUE_AT[i]);
+      return mix(uHsl[i], uHsl[(i + 1) % 8], t * t * (3.0 - 2.0 * t));
+    }
+  }
+  return uHsl[0];
+}
 
 vec3 rolloff(vec3 x, float s) {
   vec3 over = max(x - s, 0.0);
@@ -242,6 +272,21 @@ void main() {
   // Fade: lifts the blacks, like a matte print.
   c += uUserFade * 0.22 * (1.0 - smoothstep(vec3(0.0), vec3(0.8), c));
 
+  // Colour mixer: only coloured pixels move; greys stay put.
+  if (uHslOn > 0.5) {
+    vec3 hsv = rgb2hsv(clamp(c, 0.0, 1.0));
+    vec3 sh = hueShifts(hsv.x * 360.0);
+    float amt = smoothstep(0.02, 0.2, hsv.y);
+    hsv.x = fract(hsv.x + sh.x * amt * (30.0 / 360.0));
+    hsv.y = clamp(hsv.y * (1.0 + sh.y * amt), 0.0, 1.0);
+    c = hsv2rgb(hsv) * (1.0 + sh.z * 0.45 * amt);
+  }
+  // Tone curve.
+  if (uCurveOn > 0.5) {
+    vec3 k = clamp(c, 0.0, 1.0) * (255.0 / 256.0) + 0.5 / 256.0;
+    c = vec3(texture(uCurve, vec2(k.r, 0.5)).r, texture(uCurve, vec2(k.g, 0.5)).g, texture(uCurve, vec2(k.b, 0.5)).b);
+  }
+
   float aspect = uRes.x / uRes.y;
   vec2 q = (vUv - 0.5) * vec2(aspect, 1.0);
   float r = length(q) / length(vec2(aspect, 1.0) * 0.5);
@@ -324,6 +369,8 @@ export class Engine {
     this.srcW = 0;
     this.srcH = 0;
     this.halo = [this.target(), this.target()];
+    this.curveTex = gl.createTexture();
+    this.curveKey = null;
     this.haloW = 0;
     this.haloH = 0;
   }
@@ -491,6 +538,25 @@ export class Engine {
     gl.uniform1f(u.uClar, p.clarity ?? 0);
     gl.uniform1f(u.uUserFade, p.userFade ?? 0);
     gl.uniform1f(u.uSharp, p.sharpen ?? 0);
+    // Tone curve: rebuilt only when it changes.
+    const curveOn = !curveIsFlat(p.curve);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, this.curveTex);
+    const key = curveOn ? JSON.stringify(p.curve) : 'flat';
+    if (key !== this.curveKey) {
+      this.curveKey = key;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 256, 1, 0, gl.RGBA, gl.FLOAT, curveTable(curveOn ? p.curve : null));
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    gl.uniform1i(u.uCurve, 2);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1f(u.uCurveOn, curveOn ? 1 : 0);
+    const hslOn = !mixerIsFlat(p.hsl);
+    gl.uniform1f(u.uHslOn, hslOn ? 1 : 0);
+    gl.uniform3fv(u['uHsl[0]'], hslOn ? p.hsl : new Float32Array(24));
     gl.uniform1f(u.uLeak, p.leak ?? 0);
     gl.uniform1f(u.uDust, p.dust ?? 0);
     const lk = leakParams((p.seed >>> 0) + (p.leakSeed || 0) * 7919);
