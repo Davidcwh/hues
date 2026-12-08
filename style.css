@@ -803,3 +803,15 @@ button.danger { color: #ff8a73; }
     box-shadow: none;
   }
 }
+
+/* ---------- video ---------- */
+/* The playing video itself stays out of sight: its frames are drawn graded on #view. */
+.clip-el { position: fixed; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
+.video-bar { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; }
+.vid-play { flex: 0 0 auto; width: 40px; height: 40px; padding: 0; display: grid; place-items: center; background: var(--panel); }
+.vid-play .i-pause, .video-bar.playing .vid-play .i-play { display: none; }
+.video-bar.playing .vid-play .i-pause { display: block; }
+.video-bar input[type="range"] { flex: 1; min-width: 0; }
+.vid-time { flex: 0 0 auto; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+#resultVideo { max-width: 100%; max-height: 62dvh; border-radius: 2px; background: #000; }
+#busyCancel { margin-top: 4px; }

@@ -74,7 +74,7 @@ uniform float uMono;
 uniform vec3 uMonoW;
 uniform float uContrast, uShoulder, uFade, uWhite, uSat, uGreenMute;
 uniform vec3 uShadowTint, uMidTint, uHighTint;
-uniform float uStrength, uHal, uVig, uGrain, uGrainSize;
+uniform float uStrength, uHal, uVig, uGrain, uGrainSize, uGrainFloor;
 uniform uint uSeed;
 // The user's edits (Edit tab), each -1..1 except fade and sharpen (0..1).
 uniform float uUserCon, uHi, uSh, uWh, uBl, uVib, uUserSat, uClar, uUserFade, uSharp, uSharpR;
@@ -375,7 +375,8 @@ void main() {
 
   if (uGrain > 0.0) {
     float shortSide = min(uRes.x, uRes.y);
-    float cellPx = shortSide * mix(1.0 / 2600.0, 1.0 / 700.0, uGrainSize);
+    // uGrainFloor: the smallest grain, as a share of the short side (video: a pixel at 1080p, so it survives compression).
+    float cellPx = shortSide * max(mix(1.0 / 2600.0, 1.0 / 700.0, uGrainSize), uGrainFloor);
     vec2 x = vUv * uRes / cellPx;
     float amp = min(1.0, cellPx);
     float lg = luma(c);
@@ -573,7 +574,9 @@ export class Engine {
     gl.uniform1f(u.uVig, p.vignette);
     gl.uniform1f(u.uGrain, p.grain);
     gl.uniform1f(u.uGrainSize, p.grainSize);
-    gl.uniform1ui(u.uSeed, p.seed >>> 0);
+    if (u.uGrainFloor) gl.uniform1f(u.uGrainFloor, p.grainFloor ?? 0);
+    // Grain and dust take a new pattern each video frame (grainSeed); leaks keep the photo's seed.
+    gl.uniform1ui(u.uSeed, (p.grainSeed ?? p.seed) >>> 0);
     gl.uniform1f(u.uUserCon, p.userContrast ?? 0);
     gl.uniform1f(u.uHi, p.highlights ?? 0);
     gl.uniform1f(u.uSh, p.shadows ?? 0);

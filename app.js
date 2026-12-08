@@ -7,6 +7,7 @@ import * as Crop from './crop.js';
 import * as Tone from './tone.js';
 import { colourStats } from './match.js';
 import { CarouselEditor, renderSlides, SLIDE_PX } from './carousel.js';
+import { Clip, loadMedia, videoDate, saveVideo, clock } from './video.js';
 
 const PREVIEW_MAX = 2048; // longest side of the working preview copy
 const EXPORT_MAX_PX = 16_000_000; // iOS Safari canvas limit is 16,777,216
@@ -112,6 +113,8 @@ const els = {
   editHead: $('editHead'), curvePanel: $('curvePanel'), curveDone: $('curveDone'), curveChannels: $('curveChannels'),
   curveReset: $('curveReset'), curveLayer: $('curveLayer'), mixerPanel: $('mixerPanel'), mixerDone: $('mixerDone'),
   mixerHues: $('mixerHues'), mixerSliders: $('mixerSliders'),
+  pickVideo: $('pickVideo'), videoFile: $('videoFile'), videoBar: $('videoBar'), vidPlay: $('vidPlay'), vidSeek: $('vidSeek'), vidTime: $('vidTime'),
+  resultVideo: $('resultVideo'), busyCancel: $('busyCancel'),
   aspects: $('aspects'), cropRotate: $('cropRotate'), cropReset: $('cropReset'), cropSliders: $('cropSliders'), cropLayer: $('cropLayer'),
 };
 
@@ -164,6 +167,7 @@ let removing = false; // true while the model works
 let currentId = 0;
 let staged = null; // the list being reviewed while the review sheet is open
 let carMode = false; // the open photos make a carousel (started from the second home button)
+let clip = null; // the open video (started from the third home button); img is its frame on screen
 let nextId = 1;
 let loadToken = 0;
 
@@ -243,15 +247,22 @@ function isolate() {
 }
 
 function params(look = state.look, overrides = {}) {
-  return editParams({ ...state, look }, state.seed, overrides);
+  const frame = clip ? { grainSeed: grainSeed(state.seed, clip.frame()), grainFloor: GRAIN_FLOOR } : {};
+  return editParams({ ...state, look }, state.seed, { ...frame, ...overrides });
 }
+
+// A video's grain and dust change every frame, like film's. Its grain is at
+// least a pixel at 1080p: finer grain is smoothed away by the video encoder.
+const grainSeed = (seed, n) => (seed + n * 7919) >>> 0;
+const GRAIN_FLOOR = 1 / 1080;
 
 // Engine numbers for a set of edits.
 function editParams(e, seed, overrides = {}) {
   const p = { ...e.look, seed };
   for (const k of PRESET_KEYS) p[k] = e[k] ?? USER_ZERO[k] ?? 0;
-  // Matching adapts to each photo: the preview's colours unless given.
-  if (p.match && preview) p.matchSrc = colourStats(preview);
+  // Matching adapts to each photo: the preview's colours unless given. A
+  // video is measured once, so its colours don't flicker from frame to frame.
+  if (p.match && preview) p.matchSrc = clip ? clipStats() : colourStats(preview);
   return { ...p, ...overrides };
 }
 
@@ -509,9 +520,13 @@ function syncControls() {
   // Hidden but still taking its space, so the photo doesn't move.
   els.strengthRow.classList.toggle('off', state.look.id === 'none' || state.group === 'mine');
   syncSlider(els.strengthRow, STRENGTH);
+  // No Remove for a video: its model takes seconds a frame.
+  if (clip && state.editGroup === 'remove') state.editGroup = 'light';
   for (const b of els.editGroups.children) {
     b.setAttribute('aria-selected', String(b.dataset.group === state.editGroup));
+    if (b.dataset.group === 'remove') b.hidden = Boolean(clip);
   }
+  els.editGroups.style.gridTemplateColumns = clip ? 'repeat(4, minmax(0, 1fr))' : '';
   const removing = state.editGroup === 'remove';
   const tool = state.editTool;
   els.editHead.hidden = Boolean(tool);
@@ -667,6 +682,28 @@ function wire() {
     openReview();
   });
   els.pickCarousel.addEventListener('click', () => els.carFile.click());
+  els.pickVideo.addEventListener('click', () => els.videoFile.click());
+  els.videoFile.addEventListener('change', () => {
+    const file = els.videoFile.files[0];
+    els.videoFile.value = '';
+    if (file) openVideo(file);
+  });
+  els.vidPlay.addEventListener('click', () => {
+    if (!clip) return;
+    if (!clip.playing) {
+      viewport.reset();
+      syncZoom();
+      dropSharp();
+    }
+    clip.toggle();
+    syncVideoBar();
+  });
+  els.vidSeek.addEventListener('input', () => {
+    if (!clip) return;
+    clip.pause();
+    clip.seek(Number(els.vidSeek.value) * clip.duration).catch(() => {});
+  });
+  els.busyCancel.addEventListener('click', () => busyCancel?.());
   els.carFile.addEventListener('change', () => {
     const files = [...els.carFile.files];
     els.carFile.value = '';
@@ -806,7 +843,9 @@ function wire() {
   els.orig.addEventListener('contextmenu', (e) => e.preventDefault());
 
   els.save.addEventListener('click', () => {
-    if (photos.length > 1) {
+    if (clip) {
+      exportVideo();
+    } else if (photos.length > 1) {
       els.saveAll.textContent = `Save all ${photos.length}`;
       els.saveChoice.hidden = false;
     } else {
@@ -893,7 +932,7 @@ function closePhotos() {
     syncStrip();
     loadPhoto(id);
   };
-  showToast(list.length === 1 ? 'Photo closed' : `${list.length} photos closed`);
+  showToast(list[0]?.kind === 'video' ? 'Video closed' : list.length === 1 ? 'Photo closed' : `${list.length} photos closed`);
 }
 
 function undo() {
@@ -1010,6 +1049,7 @@ function clearPhotos() {
   loadToken++;
   photos = [];
   currentId = 0;
+  closeClip();
   if (img) URL.revokeObjectURL(img.src);
   img = null;
   if (preview) preview.width = preview.height = 0;
@@ -1092,6 +1132,8 @@ function syncStrip() {
   els.photoBar.hidden = !photos.length || !preview;
   els.applyAll.hidden = photos.length < 2;
   els.photoStrip.hidden = photos.length < 2;
+  els.videoBar.hidden = !clip;
+  els.resetPhoto.textContent = clip ? 'Reset video' : 'Reset photo';
   els.photoStrip.innerHTML = '';
   if (photos.length < 2) return;
   for (const p of photos) {
@@ -1134,10 +1176,10 @@ async function loadPhoto(id) {
   syncStrip();
   els.stageBusy.hidden = false;
   try {
-    const next = await decode(p.file);
+    const next = p.kind === 'video' ? await openClip(p, token) : await decode(p.file);
     if (!p.date) p.date = await photoDate(p.file);
     if (token !== loadToken) {
-      release(next);
+      if (p.kind !== 'video') release(next);
       return;
     }
     if (img) URL.revokeObjectURL(img.src);
@@ -1162,7 +1204,9 @@ async function loadPhoto(id) {
     els.open.hidden = false;
     els.save.hidden = false;
     syncCarMode();
+    if (clip) els.open.hidden = true; // a video is edited on its own
     syncStrip();
+    syncVideoBar();
     if (!loadPhoto.hinted) {
       loadPhoto.hinted = true;
       els.hint.hidden = false;
@@ -2166,7 +2210,7 @@ function drawCropLayer() {
 // Develops image with the current settings at scale (of its full size), capped
 // at what iOS can hold. Leaves the engine on this photo: callers put the
 // preview back.
-function develop(image, { date, seed, edits = editsOf(state), removals = [], crop = null }, scale = 1) {
+function develop(image, { date, seed, edits = editsOf(state), removals = [], crop = null, grain = null, match = null }, scale = 1) {
   const sv = Crop.solve(crop, image.naturalWidth, image.naturalHeight);
   const r = sv.rect;
   const s = Math.min(scale, exportScale(sv, edits.frame));
@@ -2185,8 +2229,9 @@ function develop(image, { date, seed, edits = editsOf(state), removals = [], cro
 
   let iw = Math.max(1, Math.round(r.w * s));
   let ih = Math.max(1, Math.round(r.h * s));
-  const matchSrc = edits.match ? colourStats(image) : null;
-  const got = engine.render(editParams(edits, seed, { geo: Crop.uvMap(sv, r, b), span: r.w / b.w, matchSrc }), iw, ih);
+  const matchSrc = edits.match ? match || colourStats(image) : null;
+  const frame = grain == null ? {} : { grainSeed: grain, grainFloor: GRAIN_FLOOR };
+  const got = engine.render(editParams(edits, seed, { geo: Crop.uvMap(sv, r, b), span: r.w / b.w, matchSrc, ...frame }), iw, ih);
   iw = got.w;
   ih = got.h;
   const g = frameGeom(edits.frame, iw, ih);
@@ -2265,7 +2310,14 @@ function setOutput(files, thumbs) {
   els.result.hidden = !single;
   els.resultGrid.hidden = single;
   els.resultGrid.innerHTML = '';
-  if (single) {
+  const video = single && files[0].type.startsWith('video/');
+  els.result.hidden = !single || video;
+  els.resultVideo.hidden = !video;
+  if (video) {
+    els.resultVideo.src = `${output.url}#t=0.001`; // iOS then shows the first frame, not black
+    els.sheetNote.innerHTML = 'Tap <b>Save or share</b>, then <b>Save Video</b>.';
+    els.share.textContent = 'Save or share';
+  } else if (single) {
     els.result.src = output.url;
     els.sheetNote.innerHTML = 'Long-press the photo and tap <b>Save to Photos</b>, or use the button.';
     els.share.textContent = 'Save or share';
@@ -2311,9 +2363,116 @@ function closeSheet() {
   if (output?.url) URL.revokeObjectURL(output.url);
   output = null;
   els.result.removeAttribute('src');
+  els.resultVideo.pause();
+  els.resultVideo.removeAttribute('src');
+  els.resultVideo.hidden = true;
   els.resultGrid.innerHTML = '';
 }
 
+
+// ---------- video ----------
+
+// A video opens on its own, from the third home button. It is one "photo" in
+// the editor whose frame (img) follows the play bar; saving re-develops every
+// frame. Remove is left out: its model takes seconds a frame.
+function openVideo(file) {
+  if (photos.length) return; // one video at a time
+  saveEdits();
+  clearPhotos();
+  carMode = false;
+  const p = { id: nextId++, file, kind: 'video', thumb: null, date: null, seed: (Math.random() * 2 ** 31) | 0, edits: defaultEdits(), failed: false };
+  photos = [p];
+  loadMedia().catch(() => {}); // fetched now, so saving works offline later
+  loadPhoto(p.id);
+}
+
+async function openClip(p, token) {
+  closeClip();
+  const c = await Clip.open(p.file);
+  if (!p.date) p.date = (await videoDate(p.file)) || isoDate(new Date(p.file.lastModified || Date.now()));
+  if (token !== loadToken) {
+    c.close(); // another photo or video was opened meanwhile
+    return null;
+  }
+  closeClip();
+  clip = c;
+  // Playing: draw each frame into the preview and grade it.
+  c.onFrame = () => {
+    if (!preview) return;
+    const ctx = preview.getContext('2d');
+    ctx.drawImage(c.el, 0, 0, preview.width, preview.height);
+    engine.setSource(preview);
+    requestRender();
+    syncVideoBar();
+  };
+  // Stopped on a frame: it becomes the photo, at full size, for zoom and the look tiles.
+  c.onStill = () => {
+    if (!preview || clip !== c) return;
+    drawPreview(currentPhoto());
+    dropSharp();
+    requestRender();
+    renderThumbs();
+  };
+  c.onTime = syncVideoBar;
+  return c.still;
+}
+
+function closeClip() {
+  if (!clip) return;
+  clip.close();
+  clip = null;
+}
+
+function clipStats() {
+  clip.stats ||= colourStats(preview);
+  return clip.stats;
+}
+
+function syncVideoBar() {
+  if (!clip) return;
+  const d = clip.duration;
+  const f = d ? clip.time / d : 0;
+  els.videoBar.classList.toggle('playing', clip.playing);
+  els.vidPlay.setAttribute('aria-label', clip.playing ? 'Pause' : 'Play');
+  if (document.activeElement !== els.vidSeek || clip.playing) els.vidSeek.value = String(f);
+  els.vidSeek.style.setProperty('--b', `${f * 100}%`);
+  els.vidTime.textContent = `${clock(clip.time)} / ${clock(d)}`;
+}
+
+// What develop makes of a w x h frame at a scale: the cropped, framed size.
+function developedSize(p, w, h, scale) {
+  const sv = Crop.solve(p.crop, w, h);
+  const s = Math.min(scale, exportScale(sv, p.edits.frame));
+  const g = frameGeom(p.edits.frame, Math.max(1, Math.round(sv.rect.w * s)), Math.max(1, Math.round(sv.rect.h * s)));
+  return { w: g.outW, h: g.outH };
+}
+
+async function exportVideo() {
+  const p = currentPhoto();
+  if (!p || !clip) return;
+  clip.pause();
+  saveEdits();
+  const ctrl = new AbortController();
+  const cancel = () => ctrl.abort();
+  setBusy('Getting the video ready…', cancel);
+  const match = p.edits.match ? clipStats() : null;
+  try {
+    const blob = await saveVideo(p.file, {
+      size: (w, h, scale) => developedSize(p, w, h, scale),
+      develop: (src, n, scale) =>
+        develop(src, { date: p.date, seed: p.seed, edits: p.edits, crop: p.crop, grain: grainSeed(p.seed, n), match }, scale).out,
+      onProgress: (f) => setBusy(`Saving the video… ${Math.round(f * 100)}%`, cancel),
+      signal: ctrl.signal,
+    });
+    if (blob) setOutput([new File([blob], fileName(p.date).replace(/\.jpg$/, '.mp4'), { type: 'video/mp4' })], null);
+  } catch (e) {
+    showError(`Saving the video failed. ${e.message || ''}`);
+  } finally {
+    engine.setSource(preview);
+    requestRender();
+    setBusy(null);
+  }
+}
 
 // ---------- carousel ----------
 
@@ -2557,9 +2716,13 @@ function nextFrame() {
   return new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
 }
 
-function setBusy(text) {
+let busyCancel = null;
+// cancel: shows a Cancel button that calls it (a long video save).
+function setBusy(text, cancel = null) {
   els.busy.hidden = !text;
   if (text) els.busyText.textContent = text;
+  busyCancel = text ? cancel : null;
+  els.busyCancel.hidden = !busyCancel;
 }
 
 let errorTimer = 0;
