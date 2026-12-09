@@ -101,7 +101,7 @@ const els = {
   presetUpdate: $('presetUpdate'), presetDelete: $('presetDelete'), presetCancel: $('presetCancel'),
   stampOn: $('stampOn'), stampDate: $('stampDate'), file: $('file'), matchFile: $('matchFile'),
   open: $('open'), openCount: $('openCount'), save: $('save'), carBack: $('carBack'), pickCarousel: $('pickCarousel'), carFile: $('carFile'), pick: $('pick'), photoStrip: $('photoStrip'),
-  photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), toastText: $('toastText'), toastUndo: $('toastUndo'),
+  photoBar: $('photoBar'), resetPhoto: $('resetPhoto'), applyAll: $('applyAll'), toast: $('toast'), looksBusy: $('looksBusy'), toastText: $('toastText'), toastUndo: $('toastUndo'),
   review: $('review'), reviewTitle: $('reviewTitle'), reviewGrid: $('reviewGrid'),
   reviewAdd: $('reviewAdd'), reviewUse: $('reviewUse'), reviewCancel: $('reviewCancel'),
   saveChoice: $('saveChoice'), saveOne: $('saveOne'), saveAll: $('saveAll'), saveCancel: $('saveCancel'),
@@ -1187,6 +1187,7 @@ async function loadPhoto(id) {
   syncControls();
   syncStrip();
   els.stageBusy.hidden = false;
+  looksBusy(true);
   try {
     const next = p.kind === 'video' ? await openClip(p, token) : await decode(p.file);
     if (!p.date) p.date = await photoDate(p.file);
@@ -1243,8 +1244,21 @@ async function loadPhoto(id) {
     syncStrip();
     loadPhoto(photos[Math.min(i, photos.length - 1)].id);
   } finally {
-    if (token === loadToken) els.stageBusy.hidden = true;
+    if (token === loadToken) {
+      els.stageBusy.hidden = true;
+      looksBusy(false);
+    }
   }
+}
+
+// Until the new photo's look tiles are drawn, a spinner covers the old ones.
+function looksBusy(on) {
+  const b = els.looksBusy;
+  if (on && !els.controls.hidden) {
+    b.style.top = `${els.looks.offsetTop}px`;
+    b.style.height = `${els.looks.offsetHeight}px`;
+  }
+  b.hidden = !on || els.controls.hidden;
 }
 
 // ---------- swiping between photos ----------

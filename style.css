@@ -329,6 +329,16 @@ input[type="date"]:disabled { opacity: 0.4; }
 }
 .orig { touch-action: none; -webkit-user-select: none; user-select: none; }
 .pill { left: auto; right: 12px; pointer-events: none; color: var(--muted); }
+/* Covers the look tiles while the next photo opens, so they don't show the last one. */
+#panel-looks { position: relative; }
+#looksBusy {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: grid;
+  place-items: center;
+  background: var(--bg);
+}
 #stageBusy {
   position: absolute;
   inset: 0;
