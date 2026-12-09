@@ -3,6 +3,7 @@
 // the original. It only tracks where the photo sits; app.js draws it.
 // While painting is on (the Remove tool, the crop box), one finger paints
 // instead and two fingers still pinch and move the photo, unless locked.
+// At normal size, a sideways drag swipes to the next or previous photo.
 
 const DOUBLE_TAP_MS = 300;
 const TAP_SLOP = 10; // px a finger may move and still count as a tap
@@ -13,7 +14,8 @@ export class Viewport {
   // maxZoom(): the largest useful zoom for the current photo.
   // paint: { active(), start(p), move(p), end(), cancel() }, p in stage CSS px.
   // locked(): true while zooming, panning and hold-to-compare are off.
-  constructor(stage, { base, maxZoom, onChange, onHold, onSettle, paint, locked }) {
+  // swipe: { can(), move(dx), end(dx, v), cancel() }, dx in CSS px, v in px/ms.
+  constructor(stage, { base, maxZoom, onChange, onHold, onSettle, paint, locked, swipe }) {
     this.stage = stage;
     this.base = base;
     this.maxZoom = maxZoom;
@@ -21,6 +23,8 @@ export class Viewport {
     this.onHold = onHold;
     this.onSettle = onSettle;
     this.paint = paint;
+    this.swipe = swipe;
+    this.swiping = null; // { x0, x, t, v } while a swipe is under way
     this.locked = locked || (() => false);
     this.painting = false;
     this.z = 1;
@@ -125,6 +129,10 @@ export class Viewport {
       if (this.zoomed) this.pan = { ...p };
       else this.holdTimer = setTimeout(() => this.setHold(true), HOLD_DELAY_MS);
     } else if (this.pts.size === 2) {
+      if (this.swiping) {
+        this.swiping = null;
+        this.swipe.cancel();
+      }
       // A second finger turns a stroke into a pinch.
       if (this.painting) {
         this.painting = false;
@@ -146,6 +154,18 @@ export class Viewport {
     if (this.down && Math.hypot(p.x - this.down.x, p.y - this.down.y) > TAP_SLOP) this.down.moved = true;
     if (this.painting) {
       this.paint.move(p);
+    } else if (this.swiping) {
+      const s = this.swiping;
+      const dt = Math.max(1, e.timeStamp - s.t);
+      s.v = 0.6 * ((p.x - s.x) / dt) + 0.4 * s.v; // smoothed, for a flick
+      s.x = p.x;
+      s.t = e.timeStamp;
+      this.swipe.move(p.x - s.x0);
+    } else if (this.startsSwipe(p)) {
+      clearTimeout(this.holdTimer);
+      this.setHold(false);
+      this.swiping = { x0: this.down.x, x: p.x, t: e.timeStamp, v: 0 };
+      this.swipe.move(p.x - this.down.x);
     } else if (this.pinch && this.pts.size >= 2) {
       const [a, b] = [...this.pts.values()];
       const m = mid(a, b);
@@ -164,10 +184,30 @@ export class Viewport {
     }
   }
 
+  // One finger, at normal size, moving more sideways than up or down.
+  startsSwipe(p) {
+    if (!this.swipe || !this.down || this.pan || this.pinch || this.pts.size !== 1 || this.zoomed) return false;
+    const dx = p.x - this.down.x;
+    const dy = p.y - this.down.y;
+    return Math.abs(dx) > TAP_SLOP && Math.abs(dx) > Math.abs(dy) * 1.2 && this.swipe.can();
+  }
+
   end(e) {
     if (!this.pts.has(e.pointerId)) return;
     const p = this.local(e);
     this.pts.delete(e.pointerId);
+    if (this.swiping) {
+      const s = this.swiping;
+      this.swiping = null;
+      this.down = null;
+      clearTimeout(this.holdTimer);
+      this.setHold(false);
+      // A finger lifted after a pause isn't a flick.
+      const v = e.timeStamp - s.t > 80 ? 0 : s.v;
+      if (e.type === 'pointerup') this.swipe.end(p.x - s.x0, v);
+      else this.swipe.cancel();
+      return;
+    }
     if (this.painting) {
       this.painting = false;
       if (e.type === 'pointerup') this.paint.end();

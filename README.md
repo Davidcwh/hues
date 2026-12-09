@@ -7,7 +7,7 @@ A small web app that gives phone photos and videos a film look. Everything runs 
 ## What it does
 
 - **Film presets:** Original (photos open unedited, so you see the photo as it came first), then Portra 400, Portra 800, Gold 200, Ultramax 400, Superia 400, Pro 400H, Velvia 50, Ektachrome E100, CineStill 800T, CineStill 50D, HP5, Tri-X 400, Delta 3200. They imitate each stock and are tuned against real scans (see below); they are not official and not affiliated with Kodak, Fujifilm, Ilford or CineStill.
-- **Several photos at once:** pick up to 20 and they open straight away; the Photos button opens a screen to take out wrong picks or add more. Switch photos from the strip. Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and **×** closes all the photos and goes back to the start; each can be undone for a few seconds.
+- **Several photos at once:** pick up to 20 and they open straight away; the Photos button opens a screen to take out wrong picks or add more. Switch photos from the strip, or swipe the photo left or right: the next one slides in with its look already on, and a short drag springs back (swiping works at normal size, not in Crop, Remove or the tone curve). Each photo keeps its own look, settings, frame and date stamp; new photos start with the edits of the photo you were on. **Apply to all** copies this photo's edits to the rest, **Reset photo** puts it back to the original, and **×** closes all the photos and goes back to the start; each can be undone for a few seconds.
 - **Zoom:** pinch, drag and double-tap. When you stop moving, Hues redraws what you see from the full-size photo, so grain and detail show as they will be saved.
 - **Styles:** Disposable, Low Light, Film Grade, Faded 80s.
 - **Four tabs, like Lightroom:** **Looks** (Film, Styles and your Presets, plus the look's strength), **Edit**, **Crop** and **Frame**.
@@ -21,7 +21,7 @@ A small web app that gives phone photos and videos a film look. Everything runs 
 - **Presets:** save the current look and edits as your own preset (frame and date stamp aren't included). They're kept on this phone; hold one to rename it, update it with the current edits, or delete it.
 - **Frames:** Instant (instant-camera border), Print (thin white border), 35 mm (film strip with sprocket holes and edge printing), Medium format (black film edge with a rough inside) and Slide (pale plastic mount). The film edges print "HUES", the look's film speed and a frame number. 35 mm and Slide crop the photo to 3:2; the Crop tab can adjust it.
 - **Date stamp:** orange LCD-style date in the corner, taken from the photo's date when it has one.
-- **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result. With several photos, "Save all" develops each one with its own edits and hands them to the share sheet together.
+- **Save:** full resolution JPEG, through the share sheet ("Save Image") or long-press on the result. With several photos, "Save all" develops each one with its own edits and hands them to the share sheet together. Once the share sheet is done, Hues goes back to the editor and says "Photo saved" (or "3 photos saved", "Video saved"); cancelling the share sheet leaves the save screen open.
 
 ## How it works
 

@@ -315,6 +315,8 @@ input[type="date"]:disabled { opacity: 0.4; }
 /* ---------- zoom ---------- */
 #stage { overflow: hidden; }
 #detail { position: absolute; left: 0; top: 0; }
+/* The next or previous photo sliding in during a swipe. */
+.peek { position: absolute; border-radius: 2px; pointer-events: none; }
 .orig, .pill {
   position: absolute;
   left: 12px;

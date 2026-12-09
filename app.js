@@ -158,7 +158,7 @@ let preview = null; // canvas, at most PREVIEW_MAX on its longest side
 let output = null; // { files, thumbs, url } of the last save
 let pending = false;
 
-let photos = []; // { id, file, thumb, date, seed, edits, failed, removals, crop }
+let photos = []; // { id, file, thumb, peek, w, h, date, seed, edits, failed, removals, crop }
 const FEATHER = 4; // px (of the 512 px patch) of soft edge around a removal
 let stroke = null; // the Remove stroke being painted: { pts, r, screen, t, moved }
 let cropDrag = null; // the crop box being moved or resized: { kind, p0, r }
@@ -184,6 +184,7 @@ try {
 }
 
 const viewport = new Viewport(els.stage, {
+  swipe: { can: swipeCan, move: swipeMove, end: swipeEnd, cancel: () => swipeEnd(0, 0) },
   base: () => viewBase,
   maxZoom,
   onChange: syncZoom,
@@ -946,6 +947,7 @@ function undo() {
 
 function showToast(text) {
   els.toastText.textContent = text;
+  els.toastUndo.hidden = !undoFn; // a plain notice ("Photo saved") has nothing to undo
   els.toast.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
@@ -1076,18 +1078,21 @@ async function fillThumbs() {
       if (!p) break;
       try {
         if (!p.date) p.date = await photoDate(p.file);
-        p.thumb = await makeThumb(p.file);
+        Object.assign(p, await makeThumb(p.file));
       } catch {
         p.failed = true;
       }
       renderReview();
       syncStrip();
+      if (preview && !clip) preparePeeks();
     }
   } finally {
     filling = false;
   }
 }
 
+// The square strip thumbnail, and a small whole copy (peek) that a swipe
+// develops to show the next photo sliding in while it opens.
 async function makeThumb(file) {
   const im = await decode(file);
   try {
@@ -1098,9 +1103,16 @@ async function makeThumb(file) {
     const ctx = c.getContext('2d');
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(im, (w - m) / 2, (h - m) / 2, m, m, 0, 0, THUMB, THUMB);
-    const url = c.toDataURL('image/jpeg', 0.8);
+    const thumb = c.toDataURL('image/jpeg', 0.8);
+    const k = Math.min(1, PEEK / Math.max(w, h));
+    c.width = Math.max(1, Math.round(w * k));
+    c.height = Math.max(1, Math.round(h * k));
+    const pctx = c.getContext('2d');
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(im, 0, 0, c.width, c.height);
+    const peek = c.toDataURL('image/jpeg', 0.85);
     c.width = c.height = 0;
-    return url;
+    return { thumb, peek, w, h };
   } finally {
     release(im);
   }
@@ -1216,6 +1228,7 @@ async function loadPhoto(id) {
     renderThumbs();
     requestRender();
     els.looks.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    preparePeeks();
   } catch (e) {
     if (token !== loadToken) return;
     // With no review step, a photo that can't be opened is dropped here.
@@ -1232,6 +1245,114 @@ async function loadPhoto(id) {
   } finally {
     if (token === loadToken) els.stageBusy.hidden = true;
   }
+}
+
+// ---------- swiping between photos ----------
+
+// A sideways drag on the photo (at normal size) slides it out and the next or
+// previous photo in, as a small developed peek until the full photo opens.
+const PEEK = 640; // px, longest side of a photo's peek
+const peekImages = new Map(); // photo id -> decoded peek <img>
+let swipe = null; // { dx, w, prev, next, landing } while a swipe is under way
+
+function swipeCan() {
+  return (
+    photos.length > 1 && !clip && !swipe && Boolean(preview) && !els.view.hidden && els.stageBusy.hidden &&
+    state.tab !== 'crop' && !(state.tab === 'edit' && state.editGroup === 'remove') && !curveActive()
+  );
+}
+
+// Decodes the peeks either side of the open photo, so a swipe can show them at once.
+async function preparePeeks() {
+  const i = photos.findIndex((p) => p.id === currentId);
+  const near = new Set([photos[i - 1], photos[i + 1]].filter(Boolean).map((p) => p.id));
+  for (const id of peekImages.keys()) if (!near.has(id)) peekImages.delete(id);
+  for (const id of near) {
+    const p = photos.find((x) => x.id === id);
+    if (!p?.peek || peekImages.has(id)) continue;
+    const im = new Image();
+    im.src = p.peek;
+    try {
+      await im.decode();
+      peekImages.set(id, im);
+    } catch {}
+  }
+}
+
+// The neighbour's peek, developed with its own edits, as a canvas on the stage.
+function peekCanvas(p) {
+  if (!p) return null;
+  const im = peekImages.get(p.id);
+  if (!im || !p.w) return null;
+  const k = im.naturalWidth / p.w;
+  const crop = p.crop?.rect ? { ...p.crop, rect: { x: p.crop.rect.x * k, y: p.crop.rect.y * k, w: p.crop.rect.w * k, h: p.crop.rect.h * k } } : p.crop;
+  let out;
+  try {
+    ({ out } = develop(im, { date: p.date, seed: p.seed, edits: p.edits, crop }));
+  } catch {
+    return null;
+  } finally {
+    engine.setSource(preview);
+  }
+  const box = els.stage.getBoundingClientRect();
+  const fit = Math.min((box.width - 24) / out.width, (box.height - 8) / out.height);
+  out.className = 'peek';
+  out.style.width = `${out.width * fit}px`;
+  out.style.height = `${out.height * fit}px`;
+  out.style.left = `${(box.width - out.width * fit) / 2}px`;
+  out.style.top = `${(box.height - out.height * fit) / 2}px`;
+  els.stage.append(out);
+  return out;
+}
+
+function swipeMove(dx) {
+  if (!swipe) {
+    saveEdits();
+    const i = photos.findIndex((p) => p.id === currentId);
+    const prev = photos[i - 1];
+    const next = photos[i + 1];
+    swipe = { w: els.stage.clientWidth, prevId: prev?.id, nextId: next?.id, prev: peekCanvas(prev), next: peekCanvas(next), landing: false };
+    els.hint.hidden = true;
+  }
+  if (swipe.landing) return;
+  // Past the first or last photo it gives a little, then stops.
+  const has = dx > 0 ? swipe.prevId : swipe.nextId;
+  swipe.dx = has ? dx : dx * 0.3;
+  placeSwipe(false);
+}
+
+function placeSwipe(animate) {
+  const { dx, w } = swipe;
+  const t = animate ? 'translate 0.22s ease-out' : '';
+  for (const [el, x] of [[els.view, dx], [swipe.prev, dx - w], [swipe.next, dx + w]]) {
+    if (!el) continue;
+    el.style.transition = t;
+    el.style.translate = `${x}px 0`;
+  }
+}
+
+async function swipeEnd(dx, v) {
+  if (!swipe || swipe.landing) return;
+  const dir = dx < 0 ? 1 : -1; // 1: on to the next photo
+  const id = dir > 0 ? swipe.nextId : swipe.prevId;
+  const go = id != null && (Math.abs(dx) > swipe.w / 3 || (Math.abs(dx) > 20 && Math.sign(v) === Math.sign(dx) && Math.abs(v) > 0.5));
+  swipe.landing = true;
+  swipe.dx = go ? -dir * swipe.w : 0;
+  placeSwipe(true);
+  await new Promise((r) => setTimeout(r, 230));
+  const s = swipe;
+  if (go) {
+    // The peek holds the middle while the full photo opens.
+    els.view.style.opacity = '0';
+    els.view.style.transition = els.view.style.translate = '';
+    await loadPhoto(id);
+    await nextFrame();
+    await nextFrame();
+  }
+  els.view.style.transition = els.view.style.translate = els.view.style.opacity = '';
+  s.prev?.remove();
+  s.next?.remove();
+  if (swipe === s) swipe = null;
 }
 
 // ---------- rendering ----------
@@ -2334,19 +2455,24 @@ function setOutput(files, thumbs) {
   els.sheet.hidden = false;
 }
 
+// Once the share sheet finishes (Save Image, Save Video, or any app), the
+// save sheet closes and a toast says it went through. Cancelling the share
+// sheet leaves the save sheet open.
 async function shareOutput() {
   if (!output) return;
-  const data = { files: output.files };
+  const files = output.files;
+  const data = { files };
   if (navigator.canShare && navigator.canShare(data)) {
     try {
       await navigator.share(data);
+      savedToast(files, 'saved');
       return;
     } catch (e) {
       if (e.name === 'AbortError') return;
     }
   }
   // No share sheet (most desktop browsers): download the files instead.
-  for (const f of output.files) {
+  for (const f of files) {
     const url = URL.createObjectURL(f);
     const a = document.createElement('a');
     a.href = url;
@@ -2356,6 +2482,14 @@ async function shareOutput() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   }
+  savedToast(files, 'downloaded');
+}
+
+function savedToast(files, done) {
+  closeSheet();
+  undoFn = null;
+  const what = files[0]?.type.startsWith('video/') ? 'Video' : files.length > 1 ? `${files.length} photos` : 'Photo';
+  showToast(`${what} ${done}`);
 }
 
 function closeSheet() {
